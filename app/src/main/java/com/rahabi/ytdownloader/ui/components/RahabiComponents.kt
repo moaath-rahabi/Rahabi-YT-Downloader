@@ -18,11 +18,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -125,7 +127,7 @@ fun RahabiSegmentedControl(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(38.dp)
+                    .heightIn(min = 38.dp)
                     .clip(RoundedCornerShape(11.dp))
                     .background(bgColor)
                     .clickable { onSelect(index) },
@@ -141,7 +143,7 @@ fun RahabiSegmentedControl(
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 6.dp)
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
                 )
             }
         }
@@ -154,6 +156,7 @@ fun EmeraldGradientButton(
     icon: ImageVector,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    minHeight: Dp = 52.dp,
     isLoading: Boolean = false,
     enabled: Boolean = true
 ) {
@@ -177,7 +180,7 @@ fun EmeraldGradientButton(
         elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
         modifier = modifier
             .fillMaxWidth()
-            .height(54.dp)
+            .heightIn(min = minHeight)
             .then(
                 if (enabled) {
                     Modifier.shadow(
@@ -194,7 +197,7 @@ fun EmeraldGradientButton(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 16.dp)
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             if (isLoading) {
                 CircularProgressIndicator(
@@ -281,6 +284,8 @@ fun RahabiTopBar(
     darkTheme: Boolean,
     isUpdating: Boolean,
     updateContentDesc: String,
+    horizontalPadding: Dp = 16.dp,
+    compact: Boolean = false,
     onToggleLang: () -> Unit,
     onToggleTheme: () -> Unit,
     onUpdateEngine: () -> Unit
@@ -291,7 +296,7 @@ fun RahabiTopBar(
             .fillMaxWidth()
             .background(colors.background)
             .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = horizontalPadding, vertical = if (compact) 8.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -396,58 +401,69 @@ fun FloatingGlassBottomBar(
     activeQueueCount: Int,
     hasFailedTasks: Boolean,
     libraryCount: Int,
+    compact: Boolean = false,
     onSelectTab: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.rahabiColors
-    Surface(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .shadow(
-                elevation = 18.dp,
-                shape = RoundedCornerShape(28.dp),
-                ambientColor = Color.Black.copy(alpha = 0.45f)
-            ),
-        shape = RoundedCornerShape(28.dp),
-        color = colors.glassSurface,
-        border = BorderStroke(1.dp, colors.glassBorder)
+            .navigationBarsPadding(),
+        contentAlignment = Alignment.Center
     ) {
-        Row(
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .widthIn(max = 600.dp)
+                .padding(horizontal = 16.dp, vertical = if (compact) 8.dp else 10.dp)
+                .shadow(
+                    elevation = 18.dp,
+                    shape = RoundedCornerShape(28.dp),
+                    ambientColor = Color.Black.copy(alpha = 0.45f)
+                ),
+            shape = RoundedCornerShape(28.dp),
+            color = colors.glassSurface,
+            border = BorderStroke(1.dp, colors.glassBorder)
         ) {
-            BottomNavPillItem(
-                selected = selectedTab == 0,
-                icon = Icons.Default.Download,
-                label = labels.first,
-                badgeCount = 0,
-                badgeIsError = false,
-                onClick = { onSelectTab(0) },
-                modifier = Modifier.weight(1f)
-            )
-            BottomNavPillItem(
-                selected = selectedTab == 1,
-                icon = Icons.Default.Queue,
-                label = labels.second,
-                badgeCount = activeQueueCount,
-                badgeIsError = hasFailedTasks,
-                onClick = { onSelectTab(1) },
-                modifier = Modifier.weight(1f)
-            )
-            BottomNavPillItem(
-                selected = selectedTab == 2,
-                icon = Icons.Default.VideoLibrary,
-                label = labels.third,
-                badgeCount = libraryCount,
-                badgeIsError = false,
-                onClick = { onSelectTab(2) },
-                modifier = Modifier.weight(1f)
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = if (compact) 6.dp else 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BottomNavPillItem(
+                    selected = selectedTab == 0,
+                    icon = Icons.Default.Download,
+                    label = labels.first,
+                    badgeCount = 0,
+                    badgeIsError = false,
+                    compact = compact,
+                    onClick = { onSelectTab(0) },
+                    modifier = Modifier.weight(1f)
+                )
+                BottomNavPillItem(
+                    selected = selectedTab == 1,
+                    icon = Icons.Default.Queue,
+                    label = labels.second,
+                    badgeCount = activeQueueCount,
+                    badgeIsError = hasFailedTasks,
+                    compact = compact,
+                    onClick = { onSelectTab(1) },
+                    modifier = Modifier.weight(1f)
+                )
+                BottomNavPillItem(
+                    selected = selectedTab == 2,
+                    icon = Icons.Default.VideoLibrary,
+                    label = labels.third,
+                    badgeCount = libraryCount,
+                    badgeIsError = false,
+                    compact = compact,
+                    onClick = { onSelectTab(2) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     }
 }
@@ -459,6 +475,7 @@ private fun BottomNavPillItem(
     label: String,
     badgeCount: Int,
     badgeIsError: Boolean,
+    compact: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -479,7 +496,7 @@ private fun BottomNavPillItem(
             .clip(RoundedCornerShape(22.dp))
             .background(capsuleBg)
             .clickable(onClick = onClick)
-            .padding(vertical = 8.dp, horizontal = 4.dp),
+            .padding(vertical = if (compact) 6.dp else 8.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
@@ -616,13 +633,13 @@ fun EmptyStateView(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 28.dp, vertical = 36.dp),
+            .padding(horizontal = 24.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(72.dp)
+                .size(68.dp)
                 .clip(CircleShape)
                 .background(colors.emeraldTint)
                 .border(1.dp, colors.emeraldBorder, CircleShape),
@@ -632,7 +649,7 @@ fun EmptyStateView(
                 imageVector = icon,
                 contentDescription = null,
                 tint = colors.emerald,
-                modifier = Modifier.size(34.dp)
+                modifier = Modifier.size(32.dp)
             )
         }
         Text(
@@ -653,7 +670,8 @@ fun EmptyStateView(
                 text = ctaText,
                 icon = Icons.Default.Download,
                 onClick = onCtaClick,
-                modifier = Modifier.width(220.dp)
+                minHeight = 48.dp,
+                modifier = Modifier.widthIn(min = 180.dp, max = 260.dp)
             )
         }
     }

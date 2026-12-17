@@ -29,9 +29,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -97,13 +100,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -159,6 +166,10 @@ fun MainScreen(viewModel: MainViewModel) {
     val colors = MaterialTheme.rahabiColors
     val strings = remember(settings.language) { stringsFor(settings.language) }
     val layoutDirection = if (settings.language == AppLanguage.AR) LayoutDirection.Rtl else LayoutDirection.Ltr
+    val config = LocalConfiguration.current
+    val isCompactHeight = config.screenHeightDp < 700
+    val isCompactWidth = config.screenWidthDp < 360
+    val horizontalPad = if (isCompactWidth) 12.dp else 16.dp
     var selectedTab by remember { mutableIntStateOf(0) }
     var showPlaylistSheet by remember { mutableStateOf(false) }
 
@@ -188,19 +199,39 @@ fun MainScreen(viewModel: MainViewModel) {
                     darkTheme = settings.darkTheme,
                     isUpdating = isUpdating,
                     updateContentDesc = strings.updateEngine,
+                    horizontalPadding = horizontalPad,
+                    compact = isCompactHeight,
                     onToggleLang = viewModel::toggleLanguage,
                     onToggleTheme = viewModel::toggleTheme,
                     onUpdateEngine = viewModel::updateYtDlp
                 )
+            },
+            bottomBar = {
+                FloatingGlassBottomBar(
+                    selectedTab = selectedTab,
+                    labels = Triple(strings.navDownload, strings.navQueue, strings.navLibrary),
+                    activeQueueCount = activeQueueCount,
+                    hasFailedTasks = hasFailedTasks,
+                    libraryCount = history.size,
+                    compact = isCompactHeight,
+                    onSelectTab = { selectedTab = it }
+                )
             }
         ) { innerPadding ->
+            val bottomContentPadding = innerPadding.calculateBottomPadding() + 14.dp
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(colors.background)
                     .padding(top = innerPadding.calculateTopPadding())
+                    .imePadding(),
+                contentAlignment = Alignment.TopCenter
             ) {
-                Column(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 640.dp)
+                ) {
                     AnimatedVisibility(
                         visible = bannerMessage != null,
                         enter = fadeIn(tween(200)),
@@ -210,7 +241,7 @@ fun MainScreen(viewModel: MainViewModel) {
                             EmeraldToastBanner(
                                 message = msg,
                                 onDismiss = viewModel::dismissBanner,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = horizontalPad, vertical = 6.dp)
                             )
                         }
                     }
@@ -237,6 +268,10 @@ fun MainScreen(viewModel: MainViewModel) {
                                 isExpandingPlaylist = isExpandingPlaylist,
                                 hasActiveQueue = activeQueueCount > 0,
                                 previewError = previewError,
+                                isCompactHeight = isCompactHeight,
+                                isCompactWidth = isCompactWidth,
+                                horizontalPad = horizontalPad,
+                                bottomContentPadding = bottomContentPadding,
                                 onUrlChange = viewModel::onUrlChange,
                                 onPasteAndFetch = viewModel::applySharedText,
                                 onFetchPreview = viewModel::fetchPreview,
@@ -257,6 +292,8 @@ fun MainScreen(viewModel: MainViewModel) {
                                 strings = strings,
                                 tasks = tasks,
                                 logs = logs,
+                                horizontalPad = horizontalPad,
+                                bottomContentPadding = bottomContentPadding,
                                 onPause = viewModel::pauseTask,
                                 onResume = viewModel::resumeTask,
                                 onCancel = viewModel::cancelTask,
@@ -270,22 +307,14 @@ fun MainScreen(viewModel: MainViewModel) {
                             else -> LibraryTabContent(
                                 strings = strings,
                                 history = history,
+                                horizontalPad = horizontalPad,
+                                bottomContentPadding = bottomContentPadding,
                                 onRemove = viewModel::removeHistoryItem,
                                 onGoToDownload = { selectedTab = 0 }
                             )
                         }
                     }
                 }
-
-                FloatingGlassBottomBar(
-                    selectedTab = selectedTab,
-                    labels = Triple(strings.navDownload, strings.navQueue, strings.navLibrary),
-                    activeQueueCount = activeQueueCount,
-                    hasFailedTasks = hasFailedTasks,
-                    libraryCount = history.size,
-                    onSelectTab = { selectedTab = it },
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                )
             }
         }
 
@@ -318,6 +347,10 @@ private fun DownloadTabContent(
     isExpandingPlaylist: Boolean,
     hasActiveQueue: Boolean,
     previewError: String?,
+    isCompactHeight: Boolean,
+    isCompactWidth: Boolean,
+    horizontalPad: Dp,
+    bottomContentPadding: Dp,
     onUrlChange: (String) -> Unit,
     onPasteAndFetch: (String) -> Unit,
     onFetchPreview: () -> Unit,
@@ -357,15 +390,18 @@ private fun DownloadTabContent(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val cardPad = if (isCompactHeight) 12.dp else 16.dp
+    val fontScale = LocalDensity.current.fontScale
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(start = horizontalPad, end = horizontalPad, top = 8.dp, bottom = bottomContentPadding),
+        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 10.dp else 12.dp)
     ) {
         // 1. Unified URL Input Card
-        RahabiCard {
+        RahabiCard(contentPadding = cardPad) {
             OutlinedTextField(
                 value = urlInput,
                 onValueChange = onUrlChange,
@@ -441,7 +477,7 @@ private fun DownloadTabContent(
                 }
             }
 
-            // Full-width 35% Paste + 65% Fetch Details row
+            // Full-width Paste + Fetch Details row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -458,8 +494,8 @@ private fun DownloadTabContent(
                     border = BorderStroke(1.dp, colors.cardBorder),
                     contentPadding = PaddingValues(horizontal = 10.dp),
                     modifier = Modifier
-                        .weight(0.36f)
-                        .height(46.dp)
+                        .weight(0.38f)
+                        .heightIn(min = 44.dp)
                 ) {
                     Icon(Icons.Default.ContentPaste, null, tint = colors.textPrimary, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(6.dp))
@@ -478,13 +514,13 @@ private fun DownloadTabContent(
                     shape = RoundedCornerShape(14.dp),
                     color = colors.emerald,
                     modifier = Modifier
-                        .weight(0.64f)
-                        .height(46.dp)
+                        .weight(0.62f)
+                        .heightIn(min = 44.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier.padding(horizontal = 12.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                     ) {
                         if (isFetching) {
                             CircularProgressIndicator(
@@ -708,7 +744,7 @@ private fun DownloadTabContent(
         }
 
         // 3. Download Options Card
-        RahabiCard {
+        RahabiCard(contentPadding = cardPad) {
             Text(
                 text = strings.modeTitle,
                 style = MaterialTheme.typography.labelLarge,
@@ -765,23 +801,44 @@ private fun DownloadTabContent(
                             style = MaterialTheme.typography.labelLarge,
                             color = colors.textMuted
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            val qualityItems = listOf(
-                                QualityPreset.ULTRA_4K to strings.quality4k,
-                                QualityPreset.COMPATIBLE_1080 to strings.qualityCompatible,
-                                QualityPreset.DATA_SAVER_720 to strings.quality720,
-                                QualityPreset.BEST to strings.qualityBest
-                            )
-                            qualityItems.forEach { (preset, label) ->
-                                EqualWidthQualityPill(
-                                    text = label,
-                                    selected = settings.defaultQuality == preset,
-                                    onClick = { onQualityChange(preset) },
-                                    modifier = Modifier.weight(1f)
-                                )
+                        val qualityItems = listOf(
+                            QualityPreset.ULTRA_4K to strings.quality4k,
+                            QualityPreset.COMPATIBLE_1080 to strings.qualityCompatible,
+                            QualityPreset.DATA_SAVER_720 to strings.quality720,
+                            QualityPreset.BEST to strings.qualityBest
+                        )
+                        val pillFontSize = if (isCompactWidth) 11.sp else 12.sp
+                        if (isCompactWidth && fontScale > 1.15f) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                maxItemsInEachRow = 2,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                qualityItems.forEach { (preset, label) ->
+                                    EqualWidthQualityPill(
+                                        text = label,
+                                        selected = settings.defaultQuality == preset,
+                                        fontSize = pillFontSize,
+                                        onClick = { onQualityChange(preset) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                qualityItems.forEach { (preset, label) ->
+                                    EqualWidthQualityPill(
+                                        text = label,
+                                        selected = settings.defaultQuality == preset,
+                                        fontSize = pillFontSize,
+                                        onClick = { onQualityChange(preset) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
                         }
 
@@ -843,6 +900,7 @@ private fun DownloadTabContent(
         EmeraldGradientButton(
             text = ctaLabel,
             icon = Icons.Default.Download,
+            minHeight = if (isCompactHeight) 48.dp else 54.dp,
             isLoading = isExpandingPlaylist,
             enabled = !isExpandingPlaylist,
             onClick = onEnqueue
@@ -893,7 +951,8 @@ private fun EqualWidthQualityPill(
     text: String,
     selected: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    fontSize: TextUnit = 12.sp
 ) {
     val colors = MaterialTheme.rahabiColors
     val bg by animateColorAsState(
@@ -908,7 +967,7 @@ private fun EqualWidthQualityPill(
     )
     Box(
         modifier = modifier
-            .height(38.dp)
+            .heightIn(min = 38.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(bg)
             .border(1.dp, if (selected) colors.emerald else colors.cardBorder, RoundedCornerShape(12.dp))
@@ -919,13 +978,13 @@ private fun EqualWidthQualityPill(
             text = text,
             color = fg,
             style = TabularNumberStyle.copy(
-                fontSize = 12.sp,
+                fontSize = fontSize,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
             ),
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 4.dp)
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)
         )
     }
 }
@@ -953,8 +1012,9 @@ private fun PlaylistPickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp),
+                .padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -988,7 +1048,7 @@ private fun PlaylistPickerSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 380.dp),
+                    .weight(1f, fill = false),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(entries, key = { it.id }) { entry ->
@@ -1057,6 +1117,8 @@ private fun QueueTabContent(
     strings: AppStrings,
     tasks: List<DownloadTask>,
     logs: List<String>,
+    horizontalPad: Dp,
+    bottomContentPadding: Dp,
     onPause: (String) -> Unit,
     onResume: (String) -> Unit,
     onCancel: (String) -> Unit,
@@ -1092,124 +1154,120 @@ private fun QueueTabContent(
         active + queued + pausedOrFailed + done
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 94.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = horizontalPad, end = horizontalPad, top = 8.dp, bottom = bottomContentPadding),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (tasks.isNotEmpty()) {
-            // Overall Progress Summary Card
-            RahabiCard(contentPadding = 14.dp) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    val summaryText = buildList {
-                        add("${strings.queueSummaryDone}: $completedCount / $totalCount")
-                        add("${strings.queueSummaryRemaining}: $remainingCount")
-                        if (failedCount > 0) add("${strings.queueSummaryFailed}: $failedCount")
-                    }.joinToString(" · ")
-                    Text(
-                        text = summaryText,
-                        style = TabularNumberStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
-                        color = colors.textPrimary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (!activeSpeedText.isNullOrBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = colors.cyanGlow.copy(alpha = 0.14f)
-                        ) {
-                            Text(
-                                text = activeSpeedText,
-                                style = TabularNumberStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
-                                color = colors.cyanGlow,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-                }
-
-                EmeraldProgressBar(
-                    progress = if (totalCount > 0) completedCount.toFloat() / totalCount.toFloat() else 0f,
-                    height = 6.dp
-                )
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (hasRunningOrQueued) {
-                        OutlinedButton(
-                            onClick = onPauseAll,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, colors.cardBorder),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.height(36.dp)
-                        ) {
-                            Icon(Icons.Default.Pause, null, tint = colors.textPrimary, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text(strings.pauseAll, color = colors.textPrimary, style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                    if (hasPausedOrFailed) {
-                        Surface(
-                            onClick = onResumeRemaining,
-                            shape = RoundedCornerShape(12.dp),
-                            color = colors.emerald
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .height(36.dp)
-                                    .padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            item(key = "queue_summary") {
+                RahabiCard(contentPadding = 14.dp) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        val summaryText = buildList {
+                            add("${strings.queueSummaryDone}: $completedCount / $totalCount")
+                            add("${strings.queueSummaryRemaining}: $remainingCount")
+                            if (failedCount > 0) add("${strings.queueSummaryFailed}: $failedCount")
+                        }.joinToString(" · ")
+                        Text(
+                            text = summaryText,
+                            style = TabularNumberStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                            color = colors.textPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!activeSpeedText.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = colors.cyanGlow.copy(alpha = 0.14f)
                             ) {
-                                Icon(Icons.Default.PlayArrow, null, tint = colors.onEmerald, modifier = Modifier.size(16.dp))
                                 Text(
-                                    text = strings.resumeRemaining,
-                                    color = colors.onEmerald,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                    text = activeSpeedText,
+                                    style = TabularNumberStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                                    color = colors.cyanGlow,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
                         }
                     }
-                    if (completedCount > 0) {
-                        TextButton(
-                            onClick = onClearCompleted,
-                            modifier = Modifier.height(36.dp)
-                        ) {
-                            Text(
-                                text = strings.clearFinished,
-                                color = colors.textMuted,
-                                style = MaterialTheme.typography.labelMedium
-                            )
+
+                    EmeraldProgressBar(
+                        progress = if (totalCount > 0) completedCount.toFloat() / totalCount.toFloat() else 0f,
+                        height = 6.dp
+                    )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (hasRunningOrQueued) {
+                            OutlinedButton(
+                                onClick = onPauseAll,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, colors.cardBorder),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.heightIn(min = 36.dp)
+                            ) {
+                                Icon(Icons.Default.Pause, null, tint = colors.textPrimary, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(strings.pauseAll, color = colors.textPrimary, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                        if (hasPausedOrFailed) {
+                            Surface(
+                                onClick = onResumeRemaining,
+                                shape = RoundedCornerShape(12.dp),
+                                color = colors.emerald
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .heightIn(min = 36.dp)
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(Icons.Default.PlayArrow, null, tint = colors.onEmerald, modifier = Modifier.size(16.dp))
+                                    Text(
+                                        text = strings.resumeRemaining,
+                                        color = colors.onEmerald,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                }
+                            }
+                        }
+                        if (completedCount > 0) {
+                            TextButton(
+                                onClick = onClearCompleted,
+                                modifier = Modifier.heightIn(min = 36.dp)
+                            ) {
+                                Text(
+                                    text = strings.clearFinished,
+                                    color = colors.textMuted,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Full-width Segmented Filter Bar
-            RahabiSegmentedControl(
-                options = listOf(
-                    "${strings.queueFilterAll} ($totalCount)",
-                    "${strings.queueFilterRemaining} ($remainingCount)",
-                    "${strings.queueFilterCompleted} ($completedCount)"
-                ),
-                selectedIndex = filterTab,
-                onSelect = { filterTab = it }
-            )
+            item(key = "queue_filters") {
+                RahabiSegmentedControl(
+                    options = listOf(
+                        "${strings.queueFilterAll} ($totalCount)",
+                        "${strings.queueFilterRemaining} ($remainingCount)",
+                        "${strings.queueFilterCompleted} ($completedCount)"
+                    ),
+                    selectedIndex = filterTab,
+                    onSelect = { filterTab = it }
+                )
+            }
         }
 
         if (orderedTasks.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentAlignment = Alignment.Center
-            ) {
+            item(key = "queue_empty") {
                 EmptyStateView(
                     icon = Icons.Default.Queue,
                     title = strings.queueEmptyTitle,
@@ -1219,84 +1277,80 @@ private fun QueueTabContent(
                 )
             }
         } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(orderedTasks, key = { it.id }) { task ->
-                    QueueTaskCard(
-                        strings = strings,
-                        task = task,
-                        onPause = { onPause(task.id) },
-                        onResume = { onResume(task.id) },
-                        onCancel = { onCancel(task.id) }
-                    )
-                }
+            items(orderedTasks, key = { it.id }) { task ->
+                QueueTaskCard(
+                    strings = strings,
+                    task = task,
+                    onPause = { onPause(task.id) },
+                    onResume = { onResume(task.id) },
+                    onCancel = { onCancel(task.id) }
+                )
             }
         }
 
-        // Expandable Live Console Drawer docked cleanly above floating nav
-        RahabiCard(contentPadding = 12.dp) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { logsExpanded = !logsExpanded },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+        item(key = "queue_console") {
+            RahabiCard(contentPadding = 12.dp) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Default.Terminal, null, tint = colors.emerald, modifier = Modifier.size(17.dp))
-                    Text(
-                        text = strings.liveLogs,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = colors.textPrimary
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (logsExpanded && logs.isNotEmpty()) {
-                        IconButton(
-                            onClick = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                cm?.setPrimaryClip(ClipData.newPlainText("yt-dlp logs", logs.joinToString("\n")))
-                            },
-                            modifier = Modifier.size(30.dp)
-                        ) {
-                            Icon(Icons.Default.ContentCopy, strings.copyLogs, tint = colors.textMuted, modifier = Modifier.size(16.dp))
-                        }
-                        TextButton(onClick = onClearLogs, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                            Text(strings.clearLogs, color = colors.textMuted, style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                    Icon(
-                        imageVector = if (logsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = "Toggle logs",
-                        tint = colors.textMuted,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-
-            AnimatedVisibility(visible = logsExpanded) {
-                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 64.dp, max = 160.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.background)
-                        .border(1.dp, colors.cardBorder, RoundedCornerShape(12.dp))
-                        .padding(10.dp)
-                        .verticalScroll(rememberScrollState())
+                        .clickable { logsExpanded = !logsExpanded },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = if (logs.isEmpty()) strings.logsEmpty else logs.joinToString("\n"),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp,
-                        color = colors.textMuted
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.Terminal, null, tint = colors.emerald, modifier = Modifier.size(17.dp))
+                        Text(
+                            text = strings.liveLogs,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.textPrimary
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (logsExpanded && logs.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("yt-dlp logs", logs.joinToString("\n")))
+                                },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Default.ContentCopy, strings.copyLogs, tint = colors.textMuted, modifier = Modifier.size(16.dp))
+                            }
+                            TextButton(onClick = onClearLogs, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                                Text(strings.clearLogs, color = colors.textMuted, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                        Icon(
+                            imageVector = if (logsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = "Toggle logs",
+                            tint = colors.textMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                AnimatedVisibility(visible = logsExpanded) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 64.dp, max = 160.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.background)
+                            .border(1.dp, colors.cardBorder, RoundedCornerShape(12.dp))
+                            .padding(10.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Text(
+                            text = if (logs.isEmpty()) strings.logsEmpty else logs.joinToString("\n"),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                            color = colors.textMuted
+                        )
+                    }
                 }
             }
         }
@@ -1503,6 +1557,8 @@ private fun QueueTaskCard(
 private fun LibraryTabContent(
     strings: AppStrings,
     history: List<HistoryEntry>,
+    horizontalPad: Dp,
+    bottomContentPadding: Dp,
     onRemove: (String) -> Unit,
     onGoToDownload: () -> Unit
 ) {
@@ -1532,7 +1588,8 @@ private fun LibraryTabContent(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(bottom = 96.dp),
+                .verticalScroll(rememberScrollState())
+                .padding(start = horizontalPad, end = horizontalPad, top = 8.dp, bottom = bottomContentPadding),
             contentAlignment = Alignment.Center
         ) {
             EmptyStateView(
@@ -1546,132 +1603,133 @@ private fun LibraryTabContent(
         return
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 94.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+    val totalSizeStr = YtDlpEngine.formatBytes(totalBytes)
+    val storageText = if (totalSizeStr.isNotEmpty()) {
+        "${strings.savedFolderHint} · $totalSizeStr"
+    } else {
+        "${strings.savedFolderHint} · ${history.size}"
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = horizontalPad, end = horizontalPad, top = 8.dp, bottom = bottomContentPadding),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Search Box
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = {
-                Text(
-                    text = strings.searchLibraryPlaceholder,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
-            leadingIcon = {
-                Icon(Icons.Default.Search, null, tint = colors.textMuted, modifier = Modifier.size(19.dp))
-            },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { searchQuery = "" }) {
-                        Icon(Icons.Default.Clear, null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
+        item(key = "lib_search") {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = {
+                    Text(
+                        text = strings.searchLibraryPlaceholder,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                leadingIcon = {
+                    Icon(Icons.Default.Search, null, tint = colors.textMuted, modifier = Modifier.size(19.dp))
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Default.Clear, null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
+                        }
                     }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = colors.emerald,
-                unfocusedBorderColor = colors.cardBorder,
-                focusedContainerColor = colors.surface,
-                unfocusedContainerColor = colors.surface,
-                cursorColor = colors.emerald
-            )
-        )
-
-        // Filter + Storage Pill
-        RahabiSegmentedControl(
-            options = listOf(strings.libraryFilterAll, strings.libraryFilterVideos, strings.libraryFilterAudio),
-            selectedIndex = filterTab,
-            onSelect = { filterTab = it }
-        )
-
-        val totalSizeStr = YtDlpEngine.formatBytes(totalBytes)
-        val storageText = if (totalSizeStr.isNotEmpty()) {
-            "${strings.savedFolderHint} · $totalSizeStr"
-        } else {
-            "${strings.savedFolderHint} · ${history.size}"
-        }
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = colors.elevatedSurface,
-            border = BorderStroke(1.dp, colors.cardBorder)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(Icons.Default.FolderOpen, null, tint = colors.emerald, modifier = Modifier.size(16.dp))
-                Text(
-                    text = storageText,
-                    style = TabularNumberStyle.copy(fontSize = 11.sp),
-                    color = colors.textMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = colors.emerald,
+                    unfocusedBorderColor = colors.cardBorder,
+                    focusedContainerColor = colors.surface,
+                    unfocusedContainerColor = colors.surface,
+                    cursorColor = colors.emerald
                 )
+            )
+        }
+
+        item(key = "lib_filter") {
+            RahabiSegmentedControl(
+                options = listOf(strings.libraryFilterAll, strings.libraryFilterVideos, strings.libraryFilterAudio),
+                selectedIndex = filterTab,
+                onSelect = { filterTab = it }
+            )
+        }
+
+        item(key = "lib_storage") {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = colors.elevatedSurface,
+                border = BorderStroke(1.dp, colors.cardBorder)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.FolderOpen, null, tint = colors.emerald, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = storageText,
+                        style = TabularNumberStyle.copy(fontSize = 11.sp),
+                        color = colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
         if (filtered.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = strings.noSearchResults,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.textMuted
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(filtered, key = { it.id }) { item ->
-                    LibraryMediaCard(
-                        strings = strings,
-                        item = item,
-                        onOpen = {
-                            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(Uri.parse(item.uriString), item.mimeType)
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            runCatching { context.startActivity(viewIntent) }
-                        },
-                        onShare = {
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = item.mimeType
-                                putExtra(Intent.EXTRA_STREAM, Uri.parse(item.uriString))
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            runCatching { context.startActivity(Intent.createChooser(shareIntent, item.title)) }
-                        },
-                        onOpenFolder = {
-                            val folderIntent = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(MediaStore.Downloads.EXTERNAL_CONTENT_URI, "resource/folder")
-                            }
-                            val fallbackIntent = Intent(Intent.ACTION_VIEW).apply {
-                                data = MediaStore.Downloads.EXTERNAL_CONTENT_URI
-                            }
-                            runCatching { context.startActivity(folderIntent) }
-                                .onFailure { runCatching { context.startActivity(fallbackIntent) } }
-                        },
-                        onRemove = { onRemove(item.id) }
+            item(key = "lib_empty_search") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 36.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = strings.noSearchResults,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textMuted
                     )
                 }
+            }
+        } else {
+            items(filtered, key = { it.id }) { item ->
+                LibraryMediaCard(
+                    strings = strings,
+                    item = item,
+                    onOpen = {
+                        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(Uri.parse(item.uriString), item.mimeType)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        runCatching { context.startActivity(viewIntent) }
+                    },
+                    onShare = {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = item.mimeType
+                            putExtra(Intent.EXTRA_STREAM, Uri.parse(item.uriString))
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        runCatching { context.startActivity(Intent.createChooser(shareIntent, item.title)) }
+                    },
+                    onOpenFolder = {
+                        val folderIntent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(MediaStore.Downloads.EXTERNAL_CONTENT_URI, "resource/folder")
+                        }
+                        val fallbackIntent = Intent(Intent.ACTION_VIEW).apply {
+                            data = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                        }
+                        runCatching { context.startActivity(folderIntent) }
+                            .onFailure { runCatching { context.startActivity(fallbackIntent) } }
+                    },
+                    onRemove = { onRemove(item.id) }
+                )
             }
         }
     }
