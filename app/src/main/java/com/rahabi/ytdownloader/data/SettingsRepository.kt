@@ -52,6 +52,12 @@ class SettingsRepository(context: Context) {
             .apply()
     }
 
+    fun loadLastUpdateCheckMs(): Long = prefs.getLong(KEY_LAST_UPDATE_CHECK_MS, 0L)
+
+    fun saveLastUpdateCheckMs(timestampMs: Long) {
+        prefs.edit().putLong(KEY_LAST_UPDATE_CHECK_MS, timestampMs).apply()
+    }
+
     fun loadHistory(): List<HistoryEntry> {
         val raw = prefs.getString(KEY_HISTORY, null) ?: return emptyList()
         return runCatching {
@@ -215,6 +221,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_DARK_THEME = "dark_theme"
         private const val KEY_HISTORY = "download_history"
         private const val KEY_TASKS = "download_queue_tasks"
+        private const val KEY_LAST_UPDATE_CHECK_MS = "last_app_update_check_ms"
         private const val MAX_HISTORY_ITEMS = 200
         private const val MAX_QUEUE_ITEMS = 200
         private val historyLock = Any()

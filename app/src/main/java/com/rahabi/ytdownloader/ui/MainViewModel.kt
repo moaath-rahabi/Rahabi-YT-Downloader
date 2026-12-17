@@ -3,7 +3,10 @@ package com.rahabi.ytdownloader.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.rahabi.ytdownloader.BuildConfig
 import com.rahabi.ytdownloader.data.SettingsRepository
+import com.rahabi.ytdownloader.engine.AppUpdateInfo
+import com.rahabi.ytdownloader.engine.AppUpdater
 import com.rahabi.ytdownloader.engine.YtDlpEngine
 import com.rahabi.ytdownloader.model.AppLanguage
 import com.rahabi.ytdownloader.model.AppSettings
@@ -27,7 +30,21 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.UUID
+
+data class AppUpdateUiState(
+    val isChecking: Boolean = false,
+    val availableUpdate: AppUpdateInfo? = null,
+    val isDownloading: Boolean = false,
+    val downloadProgress: Float = 0f,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val downloadedApkFile: File? = null,
+    val needsInstallPermission: Boolean = false,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null
+)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -72,6 +89,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isUpdatingEngine = MutableStateFlow(false)
     val isUpdatingEngine: StateFlow<Boolean> = _isUpdatingEngine.asStateFlow()
 
+    private val _updateState = MutableStateFlow(AppUpdateUiState())
+    val updateState: StateFlow<AppUpdateUiState> = _updateState.asStateFlow()
+
     private val _bannerMessage = MutableStateFlow<String?>(null)
     val bannerMessage: StateFlow<String?> = _bannerMessage.asStateFlow()
 
@@ -79,9 +99,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val logs: StateFlow<List<String>> = DownloadStateHolder.logs
 
     private var previewJob: Job? = null
+    private var updateDownloadJob: Job? = null
 
     init {
         DownloadStateHolder.hydrateTasks(repo.loadPendingTasks())
+        AppUpdater.cleanupOldUpdates(getApplication())
         viewModelScope.launch {
             runCatching { YtDlpEngine.ensureInitialized(getApplication()) }
         }
@@ -91,6 +113,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (current.any { it.id == newItem.id }) current else listOf(newItem) + current
                 }
             }
+        }
+        val twelveHoursMs = 12L * 60L * 60L * 1000L
+        if (System.currentTimeMillis() - repo.loadLastUpdateCheckMs() >= twelveHoursMs) {
+            checkForAppUpdate(manual = false)
         }
     }
 
@@ -498,6 +524,136 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 DownloadStateHolder.appendLog(msg)
             }
             _isUpdatingEngine.value = false
+        }
+    }
+
+    fun checkForAppUpdate(manual: Boolean = true) {
+        if (_updateState.value.isChecking || _updateState.value.isDownloading) return
+        val strings = stringsFor(_settings.value.language)
+        _updateState.update {
+            it.copy(
+                isChecking = true,
+                statusMessage = null,
+                errorMessage = null
+            )
+        }
+
+        viewModelScope.launch {
+            runCatching {
+                AppUpdater.fetchLatestRelease()
+            }.onSuccess { latest ->
+                repo.saveLastUpdateCheckMs(System.currentTimeMillis())
+                if (latest != null && AppUpdater.isRemoteNewer(BuildConfig.VERSION_NAME, latest.tagName)) {
+                    _updateState.update {
+                        it.copy(
+                            isChecking = false,
+                            availableUpdate = latest,
+                            downloadedApkFile = null,
+                            downloadProgress = 0f,
+                            downloadedBytes = 0L,
+                            totalBytes = latest.apkSizeBytes,
+                            statusMessage = null,
+                            errorMessage = null
+                        )
+                    }
+                } else {
+                    _updateState.update {
+                        it.copy(
+                            isChecking = false,
+                            availableUpdate = null,
+                            statusMessage = if (manual) strings.appUpToDate else null
+                        )
+                    }
+                    if (manual) {
+                        _bannerMessage.value = strings.appUpToDate
+                    }
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                _updateState.update {
+                    it.copy(
+                        isChecking = false,
+                        errorMessage = if (manual) strings.appUpdateCheckFailed else null
+                    )
+                }
+                if (manual) {
+                    _bannerMessage.value = strings.appUpdateCheckFailed
+                }
+            }
+        }
+    }
+
+    fun startAppUpdateDownload() {
+        val update = _updateState.value.availableUpdate ?: return
+        if (_updateState.value.isDownloading) return
+
+        updateDownloadJob?.cancel()
+        _updateState.update {
+            it.copy(
+                isDownloading = true,
+                downloadProgress = 0f,
+                downloadedBytes = 0L,
+                totalBytes = update.apkSizeBytes,
+                downloadedApkFile = null,
+                needsInstallPermission = false,
+                errorMessage = null
+            )
+        }
+
+        updateDownloadJob = viewModelScope.launch {
+            runCatching {
+                AppUpdater.downloadUpdateApk(getApplication(), update) { downloaded, total ->
+                    val pct = if (total > 0L) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                    _updateState.update {
+                        it.copy(
+                            downloadedBytes = downloaded,
+                            totalBytes = if (total > 0L) total else it.totalBytes,
+                            downloadProgress = pct
+                        )
+                    }
+                }
+            }.onSuccess { apkFile ->
+                val canInstall = AppUpdater.canInstallPackages(getApplication())
+                _updateState.update {
+                    it.copy(
+                        isDownloading = false,
+                        downloadProgress = 1f,
+                        downloadedApkFile = apkFile,
+                        needsInstallPermission = !canInstall,
+                        errorMessage = null
+                    )
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) return@onFailure
+                _updateState.update {
+                    it.copy(
+                        isDownloading = false,
+                        errorMessage = err.localizedMessage ?: "Failed to download update"
+                    )
+                }
+            }
+        }
+    }
+
+    fun refreshInstallPermissionState() {
+        if (_updateState.value.downloadedApkFile != null) {
+            val canInstall = AppUpdater.canInstallPackages(getApplication())
+            _updateState.update { it.copy(needsInstallPermission = !canInstall) }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        updateDownloadJob?.cancel()
+        _updateState.update {
+            it.copy(
+                availableUpdate = null,
+                isDownloading = false,
+                downloadProgress = 0f,
+                downloadedBytes = 0L,
+                downloadedApkFile = null,
+                needsInstallPermission = false,
+                errorMessage = null
+            )
         }
     }
 

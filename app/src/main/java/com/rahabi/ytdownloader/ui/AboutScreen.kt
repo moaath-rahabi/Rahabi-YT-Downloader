@@ -1,0 +1,714 @@
+package com.rahabi.ytdownloader.ui
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.InstallMobile
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PauseCircle
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SystemUpdateAlt
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Web
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.rahabi.ytdownloader.BuildConfig
+import com.rahabi.ytdownloader.R
+import com.rahabi.ytdownloader.engine.AppUpdater
+import com.rahabi.ytdownloader.engine.YtDlpEngine
+import com.rahabi.ytdownloader.model.AppLanguage
+import com.rahabi.ytdownloader.ui.components.CircularIconAction
+import com.rahabi.ytdownloader.ui.components.EmeraldGradientButton
+import com.rahabi.ytdownloader.ui.components.EmeraldProgressBar
+import com.rahabi.ytdownloader.ui.components.RahabiCard
+import com.rahabi.ytdownloader.ui.theme.TabularNumberStyle
+import com.rahabi.ytdownloader.ui.theme.rahabiColors
+
+private const val URL_PORTFOLIO = "https://moaath-rahabi.github.io/"
+private const val URL_TOOLS_EN = "https://moaath-rahabi.github.io/tools.html"
+private const val URL_TOOLS_AR = "https://moaath-rahabi.github.io/tools.html?lang=ar"
+private const val URL_GITHUB_PROFILE = "https://github.com/moaath-rahabi"
+private const val URL_APP_REPO = "https://github.com/moaath-rahabi/Rahabi-YT-Downloader"
+private const val EMAIL_DEVELOPER = "mo2222ath@gmail.com"
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AboutScreen(
+    strings: AppStrings,
+    language: AppLanguage,
+    horizontalPad: Dp,
+    updateState: AppUpdateUiState,
+    isUpdatingEngine: Boolean,
+    onBack: () -> Unit,
+    onCheckAppUpdate: () -> Unit,
+    onUpdateEngine: () -> Unit
+) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.rahabiColors
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.background),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Top Header with Back Button
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 640.dp)
+                .statusBarsPadding()
+                .padding(horizontal = horizontalPad, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            CircularIconAction(
+                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "Back",
+                tint = colors.textPrimary,
+                containerColor = colors.elevatedSurface,
+                borderColor = colors.cardBorder,
+                size = 36.dp,
+                iconSize = 18.dp,
+                onClick = onBack
+            )
+            Text(
+                text = strings.aboutTitle,
+                style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp),
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 640.dp)
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(start = horizontalPad, end = horizontalPad, top = 4.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Card 1: App Identity & Updates
+            RahabiCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.brand_logo),
+                        contentDescription = strings.appTitle,
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .border(1.dp, colors.emeraldBorder, RoundedCornerShape(14.dp))
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Rahabi YT Downloader",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = colors.textPrimary
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = colors.emeraldTint,
+                            border = BorderStroke(1.dp, colors.emeraldBorder)
+                        ) {
+                            Text(
+                                text = "v${BuildConfig.VERSION_NAME}",
+                                style = TabularNumberStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                                color = colors.emerald,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = strings.aboutTagline,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textMuted
+                )
+
+                Text(
+                    text = strings.updatesSectionTitle,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.textPrimary
+                )
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        onClick = { if (!updateState.isChecking) onCheckAppUpdate() },
+                        shape = RoundedCornerShape(12.dp),
+                        color = colors.emerald,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .heightIn(min = 44.dp)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            if (updateState.isChecking) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = colors.onEmerald
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.SystemUpdateAlt,
+                                    contentDescription = null,
+                                    tint = colors.onEmerald,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (updateState.isChecking) strings.checkingAppUpdate else strings.checkAppUpdate,
+                                color = colors.onEmerald,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onUpdateEngine,
+                        enabled = !isUpdatingEngine,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, colors.cardBorder),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 44.dp)
+                    ) {
+                        if (isUpdatingEngine) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.emerald
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text(
+                            text = strings.updateEngine,
+                            color = colors.textPrimary,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                updateState.statusMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.emerald
+                    )
+                }
+                updateState.errorMessage?.takeIf { updateState.availableUpdate == null }?.let { err ->
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.destructive
+                    )
+                }
+            }
+
+            // Card 2: App Features
+            RahabiCard {
+                Text(
+                    text = strings.featuresSectionTitle,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = colors.textPrimary
+                )
+
+                val features = listOf(
+                    Triple(Icons.Default.HighQuality, strings.feat1Title, strings.feat1Desc),
+                    Triple(Icons.Default.MusicNote, strings.feat2Title, strings.feat2Desc),
+                    Triple(Icons.AutoMirrored.Filled.PlaylistPlay, strings.feat3Title, strings.feat3Desc),
+                    Triple(Icons.Default.PauseCircle, strings.feat4Title, strings.feat4Desc),
+                    Triple(Icons.Default.Translate, strings.feat5Title, strings.feat5Desc)
+                )
+                features.forEachIndexed { idx, (icon, title, desc) ->
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.emeraldTint)
+                                .border(1.dp, colors.emeraldBorder, RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(icon, null, tint = colors.emerald, modifier = Modifier.size(18.dp))
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textPrimary
+                            )
+                            Text(
+                                text = desc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textMuted
+                            )
+                        }
+                    }
+                    if (idx < features.lastIndex) {
+                        HorizontalDivider(color = colors.cardBorder)
+                    }
+                }
+            }
+
+            // Card 3: Developer & Work
+            RahabiCard {
+                Text(
+                    text = strings.developerSectionTitle,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = colors.textPrimary
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(colors.emeraldTint)
+                            .border(1.dp, colors.emeraldBorder, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Code, null, tint = colors.emerald, modifier = Modifier.size(22.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.developerName,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = colors.textPrimary
+                        )
+                        Text(
+                            text = strings.developerRole,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.emerald
+                        )
+                    }
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(strings.developerEduChip, strings.developerCertChip).forEach { badge ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = colors.elevatedSurface,
+                            border = BorderStroke(1.dp, colors.cardBorder)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(Icons.Default.Verified, null, tint = colors.emerald, modifier = Modifier.size(13.dp))
+                                Text(
+                                    text = badge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = strings.developerBio,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textMuted
+                )
+            }
+
+            // Card 4: Links & Contact
+            RahabiCard {
+                Text(
+                    text = strings.linksSectionTitle,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = colors.textPrimary
+                )
+
+                val toolsUrl = if (language == AppLanguage.AR) URL_TOOLS_AR else URL_TOOLS_EN
+                AboutLinkRow(
+                    icon = Icons.Default.Public,
+                    title = strings.linkPortfolio,
+                    subtitle = strings.linkPortfolioSub,
+                    onClick = { openExternalUrl(context, URL_PORTFOLIO) }
+                )
+                HorizontalDivider(color = colors.cardBorder)
+                AboutLinkRow(
+                    icon = Icons.Default.Web,
+                    title = strings.linkToolsHub,
+                    subtitle = strings.linkToolsHubSub,
+                    onClick = { openExternalUrl(context, toolsUrl) }
+                )
+                HorizontalDivider(color = colors.cardBorder)
+                AboutLinkRow(
+                    icon = Icons.Default.Code,
+                    title = strings.linkGitHub,
+                    subtitle = strings.linkGitHubSub,
+                    onClick = { openExternalUrl(context, URL_GITHUB_PROFILE) }
+                )
+                HorizontalDivider(color = colors.cardBorder)
+                AboutLinkRow(
+                    icon = Icons.Default.Language,
+                    title = strings.linkAppRepo,
+                    subtitle = strings.linkAppRepoSub,
+                    onClick = { openExternalUrl(context, URL_APP_REPO) }
+                )
+                HorizontalDivider(color = colors.cardBorder)
+                AboutLinkRow(
+                    icon = Icons.Default.Email,
+                    title = strings.linkEmail,
+                    subtitle = strings.linkEmailSub,
+                    onClick = { openExternalUrl(context, "mailto:$EMAIL_DEVELOPER") }
+                )
+                HorizontalDivider(color = colors.cardBorder)
+                AboutLinkRow(
+                    icon = Icons.Default.Share,
+                    title = strings.shareApp,
+                    subtitle = strings.shareAppSub,
+                    onClick = {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, strings.shareAppMessage)
+                        }
+                        runCatching { context.startActivity(Intent.createChooser(shareIntent, strings.shareApp)) }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutLinkRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.rahabiColors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(colors.emeraldTint),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, null, tint = colors.emerald, modifier = Modifier.size(17.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = colors.textMuted,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
+fun AppUpdateDialog(
+    strings: AppStrings,
+    updateState: AppUpdateUiState,
+    onStartDownload: () -> Unit,
+    onRefreshPermission: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val update = updateState.availableUpdate ?: return
+    val context = LocalContext.current
+    val colors = MaterialTheme.rahabiColors
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                onRefreshPermission()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    Dialog(onDismissRequest = { if (!updateState.isDownloading) onDismiss() }) {
+        RahabiCard(borderColor = colors.emeraldBorder) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(colors.emeraldTint)
+                        .border(1.dp, colors.emeraldBorder, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.SystemUpdateAlt, null, tint = colors.emerald, modifier = Modifier.size(20.dp))
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.updateAvailableTitle,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = colors.textPrimary
+                    )
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME} → v${update.versionName}",
+                        style = TabularNumberStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                        color = colors.emerald
+                    )
+                }
+                val sizeStr = YtDlpEngine.formatBytes(update.apkSizeBytes)
+                if (sizeStr.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = colors.elevatedSurface,
+                        border = BorderStroke(1.dp, colors.cardBorder)
+                    ) {
+                        Text(
+                            text = sizeStr,
+                            style = TabularNumberStyle.copy(fontSize = 11.sp),
+                            color = colors.textMuted,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+
+            if (update.releaseNotes.isNotBlank()) {
+                Text(
+                    text = strings.whatsNewLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.textPrimary
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 160.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.elevatedSurface)
+                        .border(1.dp, colors.cardBorder, RoundedCornerShape(12.dp))
+                        .padding(10.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = update.releaseNotes,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textMuted
+                    )
+                }
+            }
+
+            if (updateState.isDownloading) {
+                val pct = (updateState.downloadProgress * 100f).toInt().coerceIn(0, 100)
+                val dlStr = YtDlpEngine.formatBytes(updateState.downloadedBytes).ifEmpty { "0 KB" }
+                val totStr = YtDlpEngine.formatBytes(updateState.totalBytes)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(strings.downloadingUpdate, style = MaterialTheme.typography.bodySmall, color = colors.textPrimary)
+                        Text(
+                            text = if (totStr.isNotEmpty()) "$pct% · $dlStr / $totStr" else "$pct%",
+                            style = TabularNumberStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                            color = colors.emerald
+                        )
+                    }
+                    EmeraldProgressBar(progress = updateState.downloadProgress, height = 6.dp)
+                }
+            }
+
+            updateState.errorMessage?.let { err ->
+                Text(
+                    text = err,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.destructive
+                )
+            }
+
+            val downloadedApk = updateState.downloadedApkFile
+            if (downloadedApk != null) {
+                if (updateState.needsInstallPermission) {
+                    Text(
+                        text = strings.installPermissionHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textMuted
+                    )
+                    EmeraldGradientButton(
+                        text = strings.allowInstallPermission,
+                        icon = Icons.Default.InstallMobile,
+                        minHeight = 46.dp,
+                        onClick = {
+                            runCatching { context.startActivity(AppUpdater.createInstallPermissionIntent(context)) }
+                        }
+                    )
+                } else {
+                    EmeraldGradientButton(
+                        text = strings.installNow,
+                        icon = Icons.Default.InstallMobile,
+                        minHeight = 46.dp,
+                        onClick = {
+                            runCatching { context.startActivity(AppUpdater.createInstallApkIntent(context, downloadedApk)) }
+                        }
+                    )
+                }
+                TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
+                    Text(strings.later, color = colors.textMuted)
+                }
+            } else if (updateState.isDownloading) {
+                TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
+                    Text(strings.cancelUpdate, color = colors.destructive)
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, colors.cardBorder),
+                        modifier = Modifier
+                            .weight(0.38f)
+                            .heightIn(min = 46.dp)
+                    ) {
+                        Text(strings.later, color = colors.textPrimary, style = MaterialTheme.typography.labelLarge)
+                    }
+                    EmeraldGradientButton(
+                        text = strings.updateNow,
+                        icon = Icons.Default.Download,
+                        minHeight = 46.dp,
+                        onClick = onStartDownload,
+                        modifier = Modifier.weight(0.62f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun openExternalUrl(context: Context, url: String) {
+    runCatching {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
+}

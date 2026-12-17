@@ -32,10 +32,10 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Queue
-import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -282,13 +282,13 @@ fun RahabiTopBar(
     title: String,
     langLabel: String,
     darkTheme: Boolean,
-    isUpdating: Boolean,
-    updateContentDesc: String,
+    hasUpdateAvailable: Boolean,
+    aboutContentDesc: String,
     horizontalPadding: Dp = 16.dp,
     compact: Boolean = false,
     onToggleLang: () -> Unit,
     onToggleTheme: () -> Unit,
-    onUpdateEngine: () -> Unit
+    onOpenAbout: () -> Unit
 ) {
     val colors = MaterialTheme.rahabiColors
     Row(
@@ -371,22 +371,28 @@ fun RahabiTopBar(
                     .size(34.dp)
                     .clip(CircleShape)
                     .background(colors.elevatedSurface)
-                    .border(1.dp, colors.cardBorder, CircleShape)
-                    .clickable(enabled = !isUpdating, onClick = onUpdateEngine),
+                    .border(
+                        1.dp,
+                        if (hasUpdateAvailable) colors.emeraldBorder else colors.cardBorder,
+                        CircleShape
+                    )
+                    .clickable(onClick = onOpenAbout),
                 contentAlignment = Alignment.Center
             ) {
-                if (isUpdating) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = colors.emerald
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.SystemUpdateAlt,
-                        contentDescription = updateContentDesc,
-                        tint = colors.textMuted,
-                        modifier = Modifier.size(17.dp)
+                Icon(
+                    imageVector = Icons.Default.Info,
+                    contentDescription = aboutContentDesc,
+                    tint = if (hasUpdateAvailable) colors.emerald else colors.textPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+                if (hasUpdateAvailable) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(5.dp)
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(colors.emerald)
                     )
                 }
             }

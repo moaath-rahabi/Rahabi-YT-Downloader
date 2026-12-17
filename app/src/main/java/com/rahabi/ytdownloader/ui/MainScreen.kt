@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.MediaStore
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -161,6 +162,7 @@ fun MainScreen(viewModel: MainViewModel) {
     val logs by viewModel.logs.collectAsStateWithLifecycle()
     val history by viewModel.history.collectAsStateWithLifecycle()
     val isUpdating by viewModel.isUpdatingEngine.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val bannerMessage by viewModel.bannerMessage.collectAsStateWithLifecycle()
 
     val colors = MaterialTheme.rahabiColors
@@ -172,6 +174,11 @@ fun MainScreen(viewModel: MainViewModel) {
     val horizontalPad = if (isCompactWidth) 12.dp else 16.dp
     var selectedTab by remember { mutableIntStateOf(0) }
     var showPlaylistSheet by remember { mutableStateOf(false) }
+    var showAboutScreen by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = showAboutScreen) {
+        showAboutScreen = false
+    }
 
     val activeQueueCount = tasks.count {
         it.status == TaskStatus.QUEUED ||
@@ -190,128 +197,141 @@ fun MainScreen(viewModel: MainViewModel) {
     }
 
     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
-        Scaffold(
-            containerColor = colors.background,
-            topBar = {
-                RahabiTopBar(
-                    title = strings.appTitle,
-                    langLabel = strings.langToggle,
-                    darkTheme = settings.darkTheme,
-                    isUpdating = isUpdating,
-                    updateContentDesc = strings.updateEngine,
-                    horizontalPadding = horizontalPad,
-                    compact = isCompactHeight,
-                    onToggleLang = viewModel::toggleLanguage,
-                    onToggleTheme = viewModel::toggleTheme,
-                    onUpdateEngine = viewModel::updateYtDlp
-                )
-            },
-            bottomBar = {
-                FloatingGlassBottomBar(
-                    selectedTab = selectedTab,
-                    labels = Triple(strings.navDownload, strings.navQueue, strings.navLibrary),
-                    activeQueueCount = activeQueueCount,
-                    hasFailedTasks = hasFailedTasks,
-                    libraryCount = history.size,
-                    compact = isCompactHeight,
-                    onSelectTab = { selectedTab = it }
-                )
-            }
-        ) { innerPadding ->
-            val bottomContentPadding = innerPadding.calculateBottomPadding() + 14.dp
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(colors.background)
-                    .padding(top = innerPadding.calculateTopPadding())
-                    .imePadding(),
-                contentAlignment = Alignment.TopCenter
-            ) {
-                Column(
+        if (showAboutScreen) {
+            AboutScreen(
+                strings = strings,
+                language = settings.language,
+                horizontalPad = horizontalPad,
+                updateState = updateState,
+                isUpdatingEngine = isUpdating,
+                onBack = { showAboutScreen = false },
+                onCheckAppUpdate = { viewModel.checkForAppUpdate(manual = true) },
+                onUpdateEngine = viewModel::updateYtDlp
+            )
+        } else {
+            Scaffold(
+                containerColor = colors.background,
+                topBar = {
+                    RahabiTopBar(
+                        title = strings.appTitle,
+                        langLabel = strings.langToggle,
+                        darkTheme = settings.darkTheme,
+                        hasUpdateAvailable = updateState.availableUpdate != null,
+                        aboutContentDesc = strings.aboutTitle,
+                        horizontalPadding = horizontalPad,
+                        compact = isCompactHeight,
+                        onToggleLang = viewModel::toggleLanguage,
+                        onToggleTheme = viewModel::toggleTheme,
+                        onOpenAbout = { showAboutScreen = true }
+                    )
+                },
+                bottomBar = {
+                    FloatingGlassBottomBar(
+                        selectedTab = selectedTab,
+                        labels = Triple(strings.navDownload, strings.navQueue, strings.navLibrary),
+                        activeQueueCount = activeQueueCount,
+                        hasFailedTasks = hasFailedTasks,
+                        libraryCount = history.size,
+                        compact = isCompactHeight,
+                        onSelectTab = { selectedTab = it }
+                    )
+                }
+            ) { innerPadding ->
+                val bottomContentPadding = innerPadding.calculateBottomPadding() + 14.dp
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .widthIn(max = 640.dp)
+                        .background(colors.background)
+                        .padding(top = innerPadding.calculateTopPadding())
+                        .imePadding(),
+                    contentAlignment = Alignment.TopCenter
                 ) {
-                    AnimatedVisibility(
-                        visible = bannerMessage != null,
-                        enter = fadeIn(tween(200)),
-                        exit = fadeOut(tween(200))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 640.dp)
                     ) {
-                        bannerMessage?.let { msg ->
-                            EmeraldToastBanner(
-                                message = msg,
-                                onDismiss = viewModel::dismissBanner,
-                                modifier = Modifier.padding(horizontal = horizontalPad, vertical = 6.dp)
-                            )
+                        AnimatedVisibility(
+                            visible = bannerMessage != null,
+                            enter = fadeIn(tween(200)),
+                            exit = fadeOut(tween(200))
+                        ) {
+                            bannerMessage?.let { msg ->
+                                EmeraldToastBanner(
+                                    message = msg,
+                                    onDismiss = viewModel::dismissBanner,
+                                    modifier = Modifier.padding(horizontal = horizontalPad, vertical = 6.dp)
+                                )
+                            }
                         }
-                    }
 
-                    AnimatedContent(
-                        targetState = selectedTab,
-                        transitionSpec = {
-                            fadeIn(tween(200)) togetherWith fadeOut(tween(150))
-                        },
-                        label = "tabSwitch",
-                        modifier = Modifier.weight(1f)
-                    ) { tab ->
-                        when (tab) {
-                            0 -> DownloadTabContent(
-                                strings = strings,
-                                settings = settings,
-                                urlInput = urlInput,
-                                urlError = urlError,
-                                preview = preview,
-                                selectedOptionId = selectedOptionId,
-                                selectedPlaylistCount = selectedPlaylistIds.size,
-                                isLoadingPreview = isLoadingPreview,
-                                isLoadingSizes = isLoadingSizes,
-                                isExpandingPlaylist = isExpandingPlaylist,
-                                hasActiveQueue = activeQueueCount > 0,
-                                previewError = previewError,
-                                isCompactHeight = isCompactHeight,
-                                isCompactWidth = isCompactWidth,
-                                horizontalPad = horizontalPad,
-                                bottomContentPadding = bottomContentPadding,
-                                onUrlChange = viewModel::onUrlChange,
-                                onPasteAndFetch = viewModel::applySharedText,
-                                onFetchPreview = viewModel::fetchPreview,
-                                onOpenPlaylistPicker = { showPlaylistSheet = true },
-                                onSelectOption = viewModel::selectQualityOption,
-                                onModeChange = viewModel::setMode,
-                                onQualityChange = viewModel::setQuality,
-                                onAudioBitrateChange = viewModel::setAudioBitrate,
-                                onSubtitlesChange = viewModel::setIncludeSubtitles,
-                                onEnqueue = {
-                                    viewModel.enqueueDownload {
-                                        selectedTab = 1
+                        AnimatedContent(
+                            targetState = selectedTab,
+                            transitionSpec = {
+                                fadeIn(tween(200)) togetherWith fadeOut(tween(150))
+                            },
+                            label = "tabSwitch",
+                            modifier = Modifier.weight(1f)
+                        ) { tab ->
+                            when (tab) {
+                                0 -> DownloadTabContent(
+                                    strings = strings,
+                                    settings = settings,
+                                    urlInput = urlInput,
+                                    urlError = urlError,
+                                    preview = preview,
+                                    selectedOptionId = selectedOptionId,
+                                    selectedPlaylistCount = selectedPlaylistIds.size,
+                                    isLoadingPreview = isLoadingPreview,
+                                    isLoadingSizes = isLoadingSizes,
+                                    isExpandingPlaylist = isExpandingPlaylist,
+                                    hasActiveQueue = activeQueueCount > 0,
+                                    previewError = previewError,
+                                    isCompactHeight = isCompactHeight,
+                                    isCompactWidth = isCompactWidth,
+                                    horizontalPad = horizontalPad,
+                                    bottomContentPadding = bottomContentPadding,
+                                    onUrlChange = viewModel::onUrlChange,
+                                    onPasteAndFetch = viewModel::applySharedText,
+                                    onFetchPreview = viewModel::fetchPreview,
+                                    onOpenPlaylistPicker = { showPlaylistSheet = true },
+                                    onSelectOption = viewModel::selectQualityOption,
+                                    onModeChange = viewModel::setMode,
+                                    onQualityChange = viewModel::setQuality,
+                                    onAudioBitrateChange = viewModel::setAudioBitrate,
+                                    onSubtitlesChange = viewModel::setIncludeSubtitles,
+                                    onEnqueue = {
+                                        viewModel.enqueueDownload {
+                                            selectedTab = 1
+                                        }
                                     }
-                                }
-                            )
+                                )
 
-                            1 -> QueueTabContent(
-                                strings = strings,
-                                tasks = tasks,
-                                logs = logs,
-                                horizontalPad = horizontalPad,
-                                bottomContentPadding = bottomContentPadding,
-                                onPause = viewModel::pauseTask,
-                                onResume = viewModel::resumeTask,
-                                onCancel = viewModel::cancelTask,
-                                onPauseAll = viewModel::pauseAllTasks,
-                                onResumeRemaining = viewModel::resumeRemainingTasks,
-                                onClearCompleted = viewModel::clearCompletedTasks,
-                                onClearLogs = viewModel::clearLogs,
-                                onGoToDownload = { selectedTab = 0 }
-                            )
+                                1 -> QueueTabContent(
+                                    strings = strings,
+                                    tasks = tasks,
+                                    logs = logs,
+                                    horizontalPad = horizontalPad,
+                                    bottomContentPadding = bottomContentPadding,
+                                    onPause = viewModel::pauseTask,
+                                    onResume = viewModel::resumeTask,
+                                    onCancel = viewModel::cancelTask,
+                                    onPauseAll = viewModel::pauseAllTasks,
+                                    onResumeRemaining = viewModel::resumeRemainingTasks,
+                                    onClearCompleted = viewModel::clearCompletedTasks,
+                                    onClearLogs = viewModel::clearLogs,
+                                    onGoToDownload = { selectedTab = 0 }
+                                )
 
-                            else -> LibraryTabContent(
-                                strings = strings,
-                                history = history,
-                                horizontalPad = horizontalPad,
-                                bottomContentPadding = bottomContentPadding,
-                                onRemove = viewModel::removeHistoryItem,
-                                onGoToDownload = { selectedTab = 0 }
-                            )
+                                else -> LibraryTabContent(
+                                    strings = strings,
+                                    history = history,
+                                    horizontalPad = horizontalPad,
+                                    bottomContentPadding = bottomContentPadding,
+                                    onRemove = viewModel::removeHistoryItem,
+                                    onGoToDownload = { selectedTab = 0 }
+                                )
+                            }
                         }
                     }
                 }
@@ -327,6 +347,16 @@ fun MainScreen(viewModel: MainViewModel) {
                 onSelectAll = viewModel::selectAllPlaylistEntries,
                 onDeselectAll = viewModel::deselectAllPlaylistEntries,
                 onDismiss = { showPlaylistSheet = false }
+            )
+        }
+
+        if (updateState.availableUpdate != null) {
+            AppUpdateDialog(
+                strings = strings,
+                updateState = updateState,
+                onStartDownload = viewModel::startAppUpdateDownload,
+                onRefreshPermission = viewModel::refreshInstallPermissionState,
+                onDismiss = viewModel::dismissUpdateDialog
             )
         }
     }
