@@ -45,6 +45,7 @@ data class SavedMediaResult(
 object YtDlpEngine {
 
     private val initMutex = Mutex()
+    private val engineUpdateMutex = Mutex()
     private val initialized = AtomicBoolean(false)
     private val urlRegex = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
     private val sizeRegex = Regex("""of\s+([~0-9.]+\s*[KMG]i?B)""", RegexOption.IGNORE_CASE)
@@ -360,6 +361,9 @@ object YtDlpEngine {
     fun isAuthRequiredError(errorMessage: String?): Boolean {
         val msg = errorMessage?.lowercase(Locale.US) ?: return false
         return msg.contains("login required") ||
+            msg.contains("login_required") ||
+            msg.contains("challenge_required") ||
+            msg.contains("checkpoint") ||
             msg.contains("sign in") ||
             msg.contains("cookies") ||
             msg.contains("private") ||
@@ -370,8 +374,18 @@ object YtDlpEngine {
             msg.contains("not available to anonymous") ||
             msg.contains("only available for registered") ||
             msg.contains("requested content is not available") ||
+            msg.contains("expecting value in '<!doctype") ||
             msg.contains("http error 401") ||
             msg.contains("http error 403")
+    }
+
+    fun isEngineUpdateRecommendedError(errorMessage: String?): Boolean {
+        val msg = errorMessage?.lowercase(Locale.US) ?: return false
+        return msg.contains("yt-dlp -u") ||
+            msg.contains("failed to parse json") ||
+            msg.contains("jsondecodeerror") ||
+            msg.contains("expecting value in '<!doctype") ||
+            msg.contains("unable to extract")
     }
 
     suspend fun fetchQuickOEmbedPreview(rawUrl: String): VideoPreview? = withContext(Dispatchers.IO) {
@@ -428,6 +442,22 @@ object YtDlpEngine {
         return parseVideoMetadataJson(jsonLine, rawUrl)
     }
 
+    private fun executeMetadataWithClientFallback(
+        rawUrl: String,
+        youtube: Boolean,
+        cookiesFilePath: String?
+    ): VideoPreview = try {
+        executeMetadataRequest(rawUrl, isYouTube = youtube, cookiesFilePath = cookiesFilePath)
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        if (youtube) {
+            executeMetadataRequest(rawUrl, isYouTube = false, cookiesFilePath = cookiesFilePath)
+        } else {
+            throw t
+        }
+    }
+
     suspend fun fetchVideoMetadata(context: Context, rawUrl: String): VideoPreview = withContext(Dispatchers.IO) {
         getCachedPreview(rawUrl)?.let { return@withContext it }
         ensureInitialized(context)
@@ -435,14 +465,25 @@ object YtDlpEngine {
         val youtube = platform == MediaPlatform.YOUTUBE
         val cookiesPath = CookieStore.getActiveCookiesFilePath(context, platform)
         val result = try {
-            executeMetadataRequest(rawUrl, isYouTube = youtube, cookiesFilePath = cookiesPath)
+            executeMetadataWithClientFallback(rawUrl, youtube = youtube, cookiesFilePath = cookiesPath)
         } catch (ce: CancellationException) {
             throw ce
-        } catch (t: Throwable) {
-            if (youtube) {
-                executeMetadataRequest(rawUrl, isYouTube = false, cookiesFilePath = cookiesPath)
+        } catch (primaryErr: Throwable) {
+            if (cookiesPath != null) {
+                try {
+                    executeMetadataWithClientFallback(rawUrl, youtube = youtube, cookiesFilePath = null)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (retryErr: Throwable) {
+                    val retryMsg = retryErr.message?.lowercase(Locale.US).orEmpty()
+                    if (retryMsg.contains("login") || retryMsg.contains("private")) {
+                        throw retryErr
+                    } else {
+                        throw primaryErr
+                    }
+                }
             } else {
-                throw t
+                throw primaryErr
             }
         }
         cachePreview(rawUrl, result)
@@ -662,6 +703,51 @@ object YtDlpEngine {
         }
     }
 
+    private fun executeDownloadAttempt(
+        context: Context,
+        task: DownloadTask,
+        stagingDir: File,
+        outputTemplate: String,
+        archivePath: String?,
+        cookiesFilePath: String?,
+        publishedNames: MutableSet<String>,
+        savedList: MutableList<SavedMediaResult>,
+        onFileSaved: ((SavedMediaResult) -> Unit)?,
+        onProgress: (progress: Float, etaSeconds: Long, line: String) -> Unit
+    ) {
+        val request = YoutubeDLRequest(task.url)
+        buildRequestArgs(
+            outputTemplate = outputTemplate,
+            mode = task.mode,
+            quality = task.quality,
+            includeSubtitles = task.includeSubtitles,
+            customFormatSelector = task.customFormatSelector,
+            archiveFilePath = archivePath,
+            audioBitrate = task.audioBitrate,
+            cookiesFilePath = cookiesFilePath
+        ).forEach { (flag, value) ->
+            if (value == null) request.addOption(flag) else request.addOption(flag, value)
+        }
+
+        try {
+            YoutubeDL.getInstance().execute(request, task.id) { progress, etaInSeconds, line ->
+                val safeLine = line ?: ""
+                if (task.mode == DownloadMode.PLAYLIST &&
+                    parsePlaylistItemProgress(safeLine)?.first?.let { it > 1 } == true
+                ) {
+                    runCatching {
+                        publishFinishedStagingFiles(stagingDir, context, publishedNames, savedList, onFileSaved)
+                    }
+                }
+                onProgress(progress, etaInSeconds, safeLine)
+            }
+        } finally {
+            runCatching {
+                publishFinishedStagingFiles(stagingDir, context, publishedNames, savedList, onFileSaved)
+            }
+        }
+    }
+
     suspend fun downloadTask(
         context: Context,
         task: DownloadTask,
@@ -678,41 +764,34 @@ object YtDlpEngine {
             null
         }
 
-        val request = YoutubeDLRequest(task.url)
         val cookiesPath = CookieStore.getActiveCookiesFilePath(context, detectPlatform(task.url))
-        buildRequestArgs(
-            outputTemplate = outputTemplate,
-            mode = task.mode,
-            quality = task.quality,
-            includeSubtitles = task.includeSubtitles,
-            customFormatSelector = task.customFormatSelector,
-            archiveFilePath = archivePath,
-            audioBitrate = task.audioBitrate,
-            cookiesFilePath = cookiesPath
-        ).forEach { (flag, value) ->
-            if (value == null) request.addOption(flag) else request.addOption(flag, value)
-        }
-
         val publishedNames = HashSet<String>()
         val savedList = mutableListOf<SavedMediaResult>()
         var executeSucceeded = false
 
         try {
-            YoutubeDL.getInstance().execute(request, task.id) { progress, etaInSeconds, line ->
-                val safeLine = line ?: ""
-                if (task.mode == DownloadMode.PLAYLIST &&
-                    parsePlaylistItemProgress(safeLine)?.first?.let { it > 1 } == true
-                ) {
-                    runCatching {
-                        publishFinishedStagingFiles(stagingDir, context, publishedNames, savedList, onFileSaved)
-                    }
-                }
-                onProgress(progress, etaInSeconds, safeLine)
-            }
+            executeDownloadAttempt(
+                context, task, stagingDir, outputTemplate, archivePath,
+                cookiesPath, publishedNames, savedList, onFileSaved, onProgress
+            )
             executeSucceeded = true
-        } finally {
-            runCatching {
-                publishFinishedStagingFiles(stagingDir, context, publishedNames, savedList, onFileSaved)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (primaryErr: Throwable) {
+            if (cookiesPath != null && savedList.isEmpty()) {
+                try {
+                    executeDownloadAttempt(
+                        context, task, stagingDir, outputTemplate, archivePath,
+                        null, publishedNames, savedList, onFileSaved, onProgress
+                    )
+                    executeSucceeded = true
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    throw primaryErr
+                }
+            } else {
+                throw primaryErr
             }
         }
 
@@ -731,7 +810,16 @@ object YtDlpEngine {
 
     suspend fun updateEngine(context: Context): YoutubeDL.UpdateStatus? = withContext(Dispatchers.IO) {
         ensureInitialized(context)
-        YoutubeDL.getInstance().updateYoutubeDL(context.applicationContext, YoutubeDL.UpdateChannel.STABLE)
+        engineUpdateMutex.withLock {
+            val status = YoutubeDL.getInstance().updateYoutubeDL(
+                context.applicationContext,
+                YoutubeDL.UpdateChannel.STABLE
+            )
+            if (status == YoutubeDL.UpdateStatus.DONE) {
+                clearPreviewCache()
+            }
+            status
+        }
     }
 
     private fun publishToPublicDownloads(context: Context, sourceFile: File): SavedMediaResult {

@@ -225,7 +225,7 @@ fun MainScreen(viewModel: MainViewModel) {
                 linkedAccounts = linkedAccounts,
                 onBack = { showAboutScreen = false },
                 onCheckAppUpdate = { viewModel.checkForAppUpdate(manual = true) },
-                onUpdateEngine = viewModel::updateYtDlp,
+                onUpdateEngine = { viewModel.updateYtDlp(silent = false) },
                 onToggleUseCookies = viewModel::setUseCookies,
                 onConnectAccount = { activeLoginPlatform = it },
                 onDisconnectAccount = viewModel::disconnectPlatform
@@ -307,6 +307,7 @@ fun MainScreen(viewModel: MainViewModel) {
                                     isLoadingPreview = isLoadingPreview,
                                     isLoadingSizes = isLoadingSizes,
                                     isExpandingPlaylist = isExpandingPlaylist,
+                                    isUpdatingEngine = isUpdating,
                                     hasActiveQueue = activeQueueCount > 0,
                                     previewError = previewError,
                                     isCompactHeight = isCompactHeight,
@@ -319,6 +320,9 @@ fun MainScreen(viewModel: MainViewModel) {
                                     onFetchPreview = viewModel::fetchPreview,
                                     onOpenPlaylistPicker = { showPlaylistSheet = true },
                                     onConnectAccount = { activeLoginPlatform = it },
+                                    onUpdateEngineAndRetry = {
+                                        viewModel.updateYtDlp(silent = false, retryPreviewOnSuccess = true)
+                                    },
                                     onSelectOption = viewModel::selectQualityOption,
                                     onModeChange = viewModel::setMode,
                                     onQualityChange = viewModel::setQuality,
@@ -399,6 +403,7 @@ private fun DownloadTabContent(
     isLoadingPreview: Boolean,
     isLoadingSizes: Boolean,
     isExpandingPlaylist: Boolean,
+    isUpdatingEngine: Boolean,
     hasActiveQueue: Boolean,
     previewError: String?,
     isCompactHeight: Boolean,
@@ -411,6 +416,7 @@ private fun DownloadTabContent(
     onFetchPreview: () -> Unit,
     onOpenPlaylistPicker: () -> Unit,
     onConnectAccount: (SocialAccountPlatform) -> Unit,
+    onUpdateEngineAndRetry: () -> Unit,
     onSelectOption: (QualityOption) -> Unit,
     onModeChange: (DownloadMode) -> Unit,
     onQualityChange: (QualityPreset) -> Unit,
@@ -686,7 +692,7 @@ private fun DownloadTabContent(
             }
         }
 
-        // Preview Error + Smart Auth-Error Recovery Card
+        // Preview Error + Smart Engine / Auth-Error Recovery Card
         AnimatedVisibility(visible = previewError != null && !isLoadingPreview && !isLoadingSizes) {
             previewError?.let { err ->
                 val detectedPlatform = YtDlpEngine.extractFirstUrl(urlInput)
@@ -694,6 +700,7 @@ private fun DownloadTabContent(
                 val authAccountPlatform = detectedPlatform?.let { CookieStore.platformForMedia(it) }
                 val alreadyLinked = authAccountPlatform != null &&
                     linkedAccounts.any { it.platform == authAccountPlatform && it.isConnected }
+                val isEngineError = YtDlpEngine.isEngineUpdateRecommendedError(err)
                 val isAuthError = YtDlpEngine.isAuthRequiredError(err)
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -703,35 +710,73 @@ private fun DownloadTabContent(
                         color = colors.destructive,
                         modifier = Modifier.padding(horizontal = 4.dp)
                     )
-                    if (isAuthError && authAccountPlatform != null) {
+                    if (isEngineError || (isAuthError && authAccountPlatform != null)) {
                         RahabiCard(borderColor = colors.emeraldBorder, contentPadding = 12.dp) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Lock,
+                                    imageVector = if (isEngineError) Icons.Default.Refresh else Icons.Default.Lock,
                                     contentDescription = null,
                                     tint = colors.emerald,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = strings.authErrorPromptTitle,
+                                    text = if (isEngineError) strings.engineErrorPromptTitle else strings.authErrorPromptTitle,
                                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = colors.textPrimary,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
-                            EmeraldGradientButton(
-                                text = if (alreadyLinked) {
+                            if (isEngineError) {
+                                EmeraldGradientButton(
+                                    text = if (isUpdatingEngine) strings.updatingEngine else strings.updateEngineAndRetryButton,
+                                    icon = Icons.Default.Refresh,
+                                    isLoading = isUpdatingEngine,
+                                    minHeight = 44.dp,
+                                    onClick = onUpdateEngineAndRetry
+                                )
+                            }
+                            if (isAuthError && authAccountPlatform != null) {
+                                val accountLabel = if (alreadyLinked) {
                                     "${strings.authErrorReconnectButton} (${authAccountPlatform.displayName})"
                                 } else {
                                     "${strings.authErrorConnectButton} (${authAccountPlatform.displayName})"
-                                },
-                                icon = Icons.Default.Link,
-                                minHeight = 44.dp,
-                                onClick = { onConnectAccount(authAccountPlatform) }
-                            )
+                                }
+                                if (isEngineError) {
+                                    OutlinedButton(
+                                        onClick = { onConnectAccount(authAccountPlatform) },
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(1.dp, colors.emeraldBorder),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 42.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Link,
+                                            contentDescription = null,
+                                            tint = colors.emerald,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = accountLabel,
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                            color = colors.emerald,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                } else {
+                                    EmeraldGradientButton(
+                                        text = accountLabel,
+                                        icon = Icons.Default.Link,
+                                        minHeight = 44.dp,
+                                        onClick = { onConnectAccount(authAccountPlatform) }
+                                    )
+                                }
+                            }
                         }
                     }
                 }

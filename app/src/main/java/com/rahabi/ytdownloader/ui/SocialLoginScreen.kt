@@ -35,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +56,7 @@ import com.rahabi.ytdownloader.ui.components.CircularIconAction
 import com.rahabi.ytdownloader.ui.components.EmeraldGradientButton
 import com.rahabi.ytdownloader.ui.components.EmeraldProgressBar
 import com.rahabi.ytdownloader.ui.theme.rahabiColors
+import kotlinx.coroutines.delay
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -86,6 +88,13 @@ fun SocialLoginScreen(
             wv.goBack()
         } else {
             onBack()
+        }
+    }
+
+    LaunchedEffect(platform) {
+        while (true) {
+            delay(1500L)
+            refreshSessionCheck()
         }
     }
 

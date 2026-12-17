@@ -112,6 +112,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         AppUpdater.cleanupOldUpdates(getApplication())
         viewModelScope.launch {
             runCatching { YtDlpEngine.ensureInitialized(getApplication()) }
+                .onSuccess {
+                    val twentyFourHoursMs = 24L * 60L * 60L * 1000L
+                    if (System.currentTimeMillis() - repo.loadLastEngineUpdateMs() >= twentyFourHoursMs) {
+                        updateYtDlp(silent = true)
+                    }
+                }
         }
         viewModelScope.launch {
             DownloadStateHolder.completedHistory.collect { newItem ->
@@ -544,29 +550,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _bannerMessage.value = null
     }
 
-    fun updateYtDlp() {
+    fun updateYtDlp(silent: Boolean = false, retryPreviewOnSuccess: Boolean = false) {
         if (_isUpdatingEngine.value) return
         val strings = stringsFor(_settings.value.language)
         _isUpdatingEngine.value = true
-        _bannerMessage.value = strings.updatingEngine
+        if (!silent) {
+            _bannerMessage.value = strings.updatingEngine
+        }
 
         viewModelScope.launch {
             runCatching {
                 YtDlpEngine.updateEngine(getApplication())
             }.onSuccess { status ->
+                repo.saveLastEngineUpdateMs(System.currentTimeMillis())
                 val msg = when (status) {
                     YoutubeDL.UpdateStatus.DONE -> strings.engineUpdated
-                    YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> strings.engineUpToDate
-                    null -> strings.engineUpToDate
+                    YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE, null -> strings.engineUpToDate
                 }
-                _bannerMessage.value = msg
+                if (status == YoutubeDL.UpdateStatus.DONE) {
+                    YtDlpEngine.clearPreviewCache()
+                    _bannerMessage.value = msg
+                } else if (!silent) {
+                    _bannerMessage.value = msg
+                }
                 DownloadStateHolder.appendLog(msg)
+                _isUpdatingEngine.value = false
+                if (retryPreviewOnSuccess && _urlInput.value.isNotBlank()) {
+                    fetchPreview()
+                }
             }.onFailure { err ->
                 val msg = "${strings.engineUpdateFailed} (${err.localizedMessage ?: "error"})"
-                _bannerMessage.value = msg
+                if (!silent) {
+                    _bannerMessage.value = msg
+                }
                 DownloadStateHolder.appendLog(msg)
+                _isUpdatingEngine.value = false
             }
-            _isUpdatingEngine.value = false
         }
     }
 

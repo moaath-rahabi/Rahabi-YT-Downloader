@@ -339,11 +339,18 @@ class YtDlpEngineTest {
 
     @Test
     fun isAuthRequiredError_detectsLoginAndSessionErrorsOnly() {
+        val exactIgError = "ERROR: [Instagram] Dgx9zyoxvpr: Failed to parse JSON (caused by JSONDecodeError(\"Expecting value in '<!DOCTYPE ': line 1 column 1 (char 0)\")); please report this issue on https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue template. Confirm you are on the latest version using yt-dlp -U"
+
         assertTrue(YtDlpEngine.isAuthRequiredError("ERROR: [Instagram] XYZ: Login required to access this content"))
         assertTrue(YtDlpEngine.isAuthRequiredError("Use --cookies-from-browser or --cookies for the authentication"))
         assertTrue(YtDlpEngine.isAuthRequiredError("This video is Private. Sign in to confirm your age."))
         assertTrue(YtDlpEngine.isAuthRequiredError("Instagram API is not granting access: rate-limit reached or login required"))
         assertTrue(YtDlpEngine.isAuthRequiredError("HTTP Error 403: Forbidden"))
+        assertTrue(YtDlpEngine.isAuthRequiredError(exactIgError))
+
+        assertTrue(YtDlpEngine.isEngineUpdateRecommendedError(exactIgError))
+        assertTrue(YtDlpEngine.isEngineUpdateRecommendedError("ERROR: Unable to extract video url; please update yt-dlp -U"))
+        assertFalse(YtDlpEngine.isEngineUpdateRecommendedError("Unable to resolve host www.youtube.com"))
 
         assertFalse(YtDlpEngine.isAuthRequiredError(null))
         assertFalse(YtDlpEngine.isAuthRequiredError("Unable to resolve host www.youtube.com: No address associated"))

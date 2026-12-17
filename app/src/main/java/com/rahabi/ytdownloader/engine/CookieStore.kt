@@ -43,15 +43,22 @@ object CookieStore {
         return parsed
     }
 
+    private fun isMeaningfulCookieValue(raw: String?): Boolean {
+        val cleaned = raw?.trim()?.trim('"') ?: return false
+        return cleaned.isNotEmpty() &&
+            !cleaned.equals("deleted", ignoreCase = true) &&
+            !cleaned.equals("null", ignoreCase = true)
+    }
+
     fun hasAuthCookies(platform: SocialAccountPlatform, cookies: Map<String, String>): Boolean {
         val hasAllRequired = platform.requiredAuthCookies.all { key ->
-            !cookies[key].isNullOrBlank()
+            isMeaningfulCookieValue(cookies[key])
         }
         if (!hasAllRequired) return false
         if (platform.anyAuthCookies.isNotEmpty()) {
-            return platform.anyAuthCookies.any { key -> !cookies[key].isNullOrBlank() }
+            return platform.anyAuthCookies.any { key -> isMeaningfulCookieValue(cookies[key]) }
         }
-        return cookies.isNotEmpty()
+        return cookies.values.any { isMeaningfulCookieValue(it) }
     }
 
     fun formatNetscapeCookies(
@@ -115,8 +122,9 @@ object CookieStore {
     fun saveCookiesFromWebView(context: Context, platform: SocialAccountPlatform): SaveCookiesResult {
         runCatching { CookieManager.getInstance().flush() }
         val cookies = harvestCookiesFromWebView(platform)
-        if (cookies.isEmpty()) {
-            return SaveCookiesResult(success = false, cookieCount = 0, hasAuthSession = false)
+        val hasSession = hasAuthCookies(platform, cookies)
+        if (cookies.isEmpty() || !hasSession) {
+            return SaveCookiesResult(success = false, cookieCount = cookies.size, hasAuthSession = false)
         }
 
         val dir = cookiesDir(context).apply { mkdirs() }
@@ -137,7 +145,7 @@ object CookieStore {
         return SaveCookiesResult(
             success = true,
             cookieCount = cookies.size,
-            hasAuthSession = hasAuthCookies(platform, cookies)
+            hasAuthSession = true
         )
     }
 

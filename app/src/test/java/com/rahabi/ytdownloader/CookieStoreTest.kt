@@ -47,6 +47,11 @@ class CookieStoreTest {
         // TikTok accepts any of sessionid, sid_tt, uid_tt
         assertTrue(CookieStore.hasAuthCookies(SocialAccountPlatform.TIKTOK, mapOf("sid_tt" to "tt123")))
         assertFalse(CookieStore.hasAuthCookies(SocialAccountPlatform.TIKTOK, mapOf("tt_webid" to "anon")))
+
+        // Placeholder / deleted / empty-quoted cookies must NOT count as active session
+        assertFalse(CookieStore.hasAuthCookies(SocialAccountPlatform.INSTAGRAM, mapOf("sessionid" to "\"\"")))
+        assertFalse(CookieStore.hasAuthCookies(SocialAccountPlatform.INSTAGRAM, mapOf("sessionid" to "deleted")))
+        assertFalse(CookieStore.hasAuthCookies(SocialAccountPlatform.FACEBOOK, mapOf("c_user" to "123", "xs" to "null")))
     }
 
     @Test
