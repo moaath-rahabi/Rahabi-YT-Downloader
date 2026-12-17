@@ -17,14 +17,61 @@ enum class AppLanguage {
     AR
 }
 
-enum class DownloadStatus {
-    IDLE,
+enum class TaskStatus {
+    QUEUED,
     PREPARING,
     DOWNLOADING,
+    PAUSED,
     SAVING,
     COMPLETED,
     FAILED,
     CANCELLED
+}
+
+data class QualityOption(
+    val id: String,
+    val label: String,
+    val height: Int?,
+    val ext: String,
+    val formatSelector: String,
+    val estimatedBytes: Long?,
+    val isAudioOnly: Boolean
+)
+
+data class VideoPreview(
+    val url: String,
+    val title: String,
+    val uploader: String,
+    val durationSeconds: Long,
+    val thumbnailUrl: String?,
+    val options: List<QualityOption>
+)
+
+data class DownloadTask(
+    val id: String,
+    val url: String,
+    val title: String,
+    val thumbnailUrl: String? = null,
+    val mode: DownloadMode,
+    val quality: QualityPreset,
+    val customFormatSelector: String? = null,
+    val qualityLabel: String = "",
+    val includeSubtitles: Boolean = false,
+    val estimatedBytes: Long? = null,
+    val status: TaskStatus = TaskStatus.QUEUED,
+    val progress: Float = 0f,
+    val speedText: String = "",
+    val sizeText: String = "",
+    val etaSeconds: Long = -1L,
+    val currentLine: String = "",
+    val errorMessage: String? = null,
+    val savedFileName: String? = null,
+    val createdAt: Long = System.currentTimeMillis()
+) {
+    val isRunning: Boolean
+        get() = status == TaskStatus.PREPARING ||
+            status == TaskStatus.DOWNLOADING ||
+            status == TaskStatus.SAVING
 }
 
 data class AppSettings(
@@ -35,21 +82,6 @@ data class AppSettings(
     val darkTheme: Boolean = true
 )
 
-data class DownloadUiState(
-    val status: DownloadStatus = DownloadStatus.IDLE,
-    val progress: Float = 0f,
-    val etaSeconds: Long = -1L,
-    val currentLine: String = "",
-    val logs: List<String> = emptyList(),
-    val lastSavedFileName: String? = null,
-    val errorMessage: String? = null
-) {
-    val isActive: Boolean
-        get() = status == DownloadStatus.PREPARING ||
-            status == DownloadStatus.DOWNLOADING ||
-            status == DownloadStatus.SAVING
-}
-
 data class HistoryEntry(
     val id: String,
     val title: String,
@@ -57,5 +89,7 @@ data class HistoryEntry(
     val uriString: String,
     val mimeType: String,
     val mode: DownloadMode,
-    val timestampMillis: Long
+    val timestampMillis: Long,
+    val thumbnailUrl: String? = null,
+    val qualityLabel: String = ""
 )

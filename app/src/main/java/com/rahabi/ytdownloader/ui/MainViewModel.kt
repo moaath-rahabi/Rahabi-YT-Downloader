@@ -8,17 +8,22 @@ import com.rahabi.ytdownloader.engine.YtDlpEngine
 import com.rahabi.ytdownloader.model.AppLanguage
 import com.rahabi.ytdownloader.model.AppSettings
 import com.rahabi.ytdownloader.model.DownloadMode
-import com.rahabi.ytdownloader.model.DownloadUiState
+import com.rahabi.ytdownloader.model.DownloadTask
 import com.rahabi.ytdownloader.model.HistoryEntry
+import com.rahabi.ytdownloader.model.QualityOption
 import com.rahabi.ytdownloader.model.QualityPreset
+import com.rahabi.ytdownloader.model.TaskStatus
+import com.rahabi.ytdownloader.model.VideoPreview
 import com.rahabi.ytdownloader.service.DownloadService
 import com.rahabi.ytdownloader.service.DownloadStateHolder
 import com.yausername.youtubedl_android.YoutubeDL
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -36,15 +41,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _urlError = MutableStateFlow<String?>(null)
     val urlError: StateFlow<String?> = _urlError.asStateFlow()
 
+    private val _preview = MutableStateFlow<VideoPreview?>(null)
+    val preview: StateFlow<VideoPreview?> = _preview.asStateFlow()
+
+    private val _selectedOptionId = MutableStateFlow<String?>(null)
+    val selectedOptionId: StateFlow<String?> = _selectedOptionId.asStateFlow()
+
+    private val _isLoadingPreview = MutableStateFlow(false)
+    val isLoadingPreview: StateFlow<Boolean> = _isLoadingPreview.asStateFlow()
+
+    private val _previewError = MutableStateFlow<String?>(null)
+    val previewError: StateFlow<String?> = _previewError.asStateFlow()
+
     private val _isUpdatingEngine = MutableStateFlow(false)
     val isUpdatingEngine: StateFlow<Boolean> = _isUpdatingEngine.asStateFlow()
 
-    private val _engineBanner = MutableStateFlow<String?>(null)
-    val engineBanner: StateFlow<String?> = _engineBanner.asStateFlow()
+    private val _bannerMessage = MutableStateFlow<String?>(null)
+    val bannerMessage: StateFlow<String?> = _bannerMessage.asStateFlow()
 
-    val downloadState: StateFlow<DownloadUiState> = DownloadStateHolder.state
+    val tasks: StateFlow<List<DownloadTask>> = DownloadStateHolder.tasks
+    val logs: StateFlow<List<String>> = DownloadStateHolder.logs
+
+    private var previewJob: Job? = null
 
     init {
+        DownloadStateHolder.hydrateTasks(repo.loadPendingTasks())
         viewModelScope.launch {
             DownloadStateHolder.completedHistory.collect { newItem ->
                 _history.update { current ->
@@ -59,6 +80,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onUrlChange(value: String) {
         _urlInput.value = value
         _urlError.value = null
+        if (_preview.value != null && YtDlpEngine.extractFirstUrl(value) != _preview.value?.url) {
+            _preview.value = null
+            _selectedOptionId.value = null
+            _previewError.value = null
+        }
     }
 
     fun applySharedText(rawText: String?) {
@@ -66,10 +92,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val extracted = YtDlpEngine.extractFirstUrl(rawText) ?: rawText.trim()
         _urlInput.value = extracted
         _urlError.value = null
+        fetchPreview()
+    }
+
+    fun fetchPreview() {
+        val strings = stringsFor(_settings.value.language)
+        val extracted = YtDlpEngine.extractFirstUrl(_urlInput.value)
+        if (extracted == null) {
+            _urlError.value = strings.invalidUrl
+            return
+        }
+
+        previewJob?.cancel()
+        _isLoadingPreview.value = true
+        _previewError.value = null
+
+        previewJob = viewModelScope.launch {
+            runCatching {
+                YtDlpEngine.fetchVideoMetadata(getApplication(), extracted)
+            }.onSuccess { info ->
+                _preview.value = info
+                val defaultOpt = pickDefaultOption(info, _settings.value)
+                _selectedOptionId.value = defaultOpt?.id
+            }.onFailure { err ->
+                _previewError.value = err.localizedMessage ?: "Failed to fetch info"
+            }
+            _isLoadingPreview.value = false
+        }
+    }
+
+    fun selectQualityOption(option: QualityOption) {
+        _selectedOptionId.value = option.id
+        if (option.isAudioOnly) {
+            setMode(DownloadMode.AUDIO_MP3)
+        } else if (_settings.value.defaultMode == DownloadMode.AUDIO_MP3) {
+            setMode(DownloadMode.SINGLE_VIDEO)
+        }
     }
 
     fun setMode(mode: DownloadMode) {
         updateSettings { it.copy(defaultMode = mode) }
+        val info = _preview.value ?: return
+        if (mode == DownloadMode.AUDIO_MP3) {
+            _selectedOptionId.value = info.options.firstOrNull { it.isAudioOnly }?.id
+        } else if (_selectedOptionId.value == "audio_mp3" || _selectedOptionId.value == null) {
+            _selectedOptionId.value = pickDefaultOption(info, _settings.value)?.id
+        }
     }
 
     fun setQuality(quality: QualityPreset) {
@@ -90,25 +158,78 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         updateSettings { it.copy(darkTheme = !it.darkTheme) }
     }
 
-    fun startDownload() {
+    fun enqueueDownload(): Boolean {
         val strings = stringsFor(_settings.value.language)
         val extracted = YtDlpEngine.extractFirstUrl(_urlInput.value)
         if (extracted == null) {
             _urlError.value = strings.invalidUrl
-            return
+            return false
         }
-        val current = _settings.value
-        DownloadService.start(
-            context = getApplication(),
+
+        val currentSettings = _settings.value
+        val currentPreview = _preview.value?.takeIf { it.url == extracted }
+        val chosenOption = currentPreview?.options?.firstOrNull { it.id == _selectedOptionId.value }
+
+        val effectiveMode = if (chosenOption?.isAudioOnly == true) {
+            DownloadMode.AUDIO_MP3
+        } else {
+            currentSettings.defaultMode
+        }
+
+        val fallbackLabel = when {
+            effectiveMode == DownloadMode.AUDIO_MP3 -> "MP3"
+            currentSettings.defaultQuality == QualityPreset.COMPATIBLE_1080 -> "1080p"
+            currentSettings.defaultQuality == QualityPreset.BEST -> "Best"
+            else -> "720p"
+        }
+
+        val task = DownloadTask(
+            id = "task_${UUID.randomUUID()}",
             url = extracted,
-            mode = current.defaultMode,
-            quality = current.defaultQuality,
-            includeSubtitles = current.includeSubtitles
+            title = currentPreview?.title ?: extracted,
+            thumbnailUrl = currentPreview?.thumbnailUrl,
+            mode = effectiveMode,
+            quality = currentSettings.defaultQuality,
+            customFormatSelector = chosenOption?.takeUnless { it.isAudioOnly }?.formatSelector,
+            qualityLabel = chosenOption?.label ?: fallbackLabel,
+            includeSubtitles = currentSettings.includeSubtitles,
+            estimatedBytes = chosenOption?.estimatedBytes,
+            status = TaskStatus.QUEUED,
+            currentLine = strings.statusQueued
         )
+
+        DownloadStateHolder.enqueueTask(task)
+        repo.savePendingTasks(DownloadStateHolder.tasks.value)
+        DownloadService.processQueue(getApplication())
+        _bannerMessage.value = strings.addedToQueue
+        return true
     }
 
-    fun cancelDownload() {
-        DownloadService.cancel(getApplication())
+    fun pauseTask(taskId: String) {
+        DownloadService.pauseTask(getApplication(), taskId)
+    }
+
+    fun resumeTask(taskId: String) {
+        val strings = stringsFor(_settings.value.language)
+        DownloadStateHolder.updateTask(taskId) {
+            it.copy(status = TaskStatus.QUEUED, errorMessage = null, currentLine = strings.statusQueued)
+        }
+        repo.savePendingTasks(DownloadStateHolder.tasks.value)
+        DownloadService.processQueue(getApplication())
+    }
+
+    fun cancelTask(taskId: String) {
+        DownloadService.cancelTask(getApplication(), taskId)
+    }
+
+    fun clearCompletedTasks() {
+        val remaining = DownloadStateHolder.tasks.value.filterNot {
+            it.status == TaskStatus.COMPLETED || it.status == TaskStatus.CANCELLED
+        }
+        DownloadStateHolder.tasks.value.filter {
+            it.status == TaskStatus.COMPLETED || it.status == TaskStatus.CANCELLED
+        }.forEach { DownloadStateHolder.removeTask(it.id) }
+        repo.savePendingTasks(remaining)
     }
 
     fun clearLogs() {
@@ -123,15 +244,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun dismissEngineBanner() {
-        _engineBanner.value = null
+    fun dismissBanner() {
+        _bannerMessage.value = null
     }
 
     fun updateYtDlp() {
         if (_isUpdatingEngine.value) return
         val strings = stringsFor(_settings.value.language)
         _isUpdatingEngine.value = true
-        _engineBanner.value = strings.updatingEngine
+        _bannerMessage.value = strings.updatingEngine
 
         viewModelScope.launch {
             runCatching {
@@ -142,14 +263,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> strings.engineUpToDate
                     null -> strings.engineUpToDate
                 }
-                _engineBanner.value = msg
+                _bannerMessage.value = msg
                 DownloadStateHolder.appendLog(msg)
             }.onFailure { err ->
                 val msg = "${strings.engineUpdateFailed} (${err.localizedMessage ?: "error"})"
-                _engineBanner.value = msg
+                _bannerMessage.value = msg
                 DownloadStateHolder.appendLog(msg)
             }
             _isUpdatingEngine.value = false
+        }
+    }
+
+    private fun pickDefaultOption(info: VideoPreview, settings: AppSettings): QualityOption? {
+        if (settings.defaultMode == DownloadMode.AUDIO_MP3) {
+            return info.options.firstOrNull { it.isAudioOnly }
+        }
+        val videoOpts = info.options.filterNot { it.isAudioOnly }
+        return when (settings.defaultQuality) {
+            QualityPreset.BEST -> videoOpts.firstOrNull()
+            QualityPreset.COMPATIBLE_1080 -> videoOpts.firstOrNull { (it.height ?: 9999) <= 1080 } ?: videoOpts.firstOrNull()
+            QualityPreset.DATA_SAVER_720 -> videoOpts.firstOrNull { (it.height ?: 9999) <= 720 } ?: videoOpts.firstOrNull()
         }
     }
 

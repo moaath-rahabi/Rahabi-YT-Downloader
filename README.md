@@ -2,17 +2,17 @@
 
 Native Android app built with **Kotlin + Jetpack Compose** and powered by [`youtubedl-android`](https://github.com/yausername/youtubedl-android) (`yt-dlp` + `FFmpeg`) by **Moaath Rahabi**.
 
-## Features
+## Features (v1.1.0)
 
-- **Bilingual UI (Arabic RTL / English LTR)** with instant in-app switching
-- **3 Download Modes**: Single Video, Playlist, and Audio MP3
-- **Quality Presets**: Compatible 1080p, Best Quality, and 720p Data Saver
-- **Optional Subtitles**: Download & embed Arabic/English subtitles
-- **Share from YouTube**: Appears in Android Share sheet (`ACTION_SEND`)
-- **Background Foreground Service**: Persistent progress notification with live ETA and Cancel button
-- **Public Downloads Output**: Saves completed media directly to `Downloads/RahabiYT` via `MediaStore`
-- **In-App `yt-dlp` Updater** & **Collapsible Live Console Logs**
-- **Download History**: Open or share finished files directly
+- **Official Rahabi Brand Icon** matching the Windows edition
+- **Video Preview & Per-Resolution File Size Picker**: Inspect thumbnail, title, channel, duration, and estimated MB/GB size for each resolution (`2160p`, `1080p`, `720p`, `480p`, `MP3`) before downloading
+- **Pause, Resume & Retry Queue**: Persistent multi-item download queue keeping `.part` progress (`--continue`) so paused or interrupted downloads resume seamlessly
+- **Live Speed, Downloaded Size & ETA** in both the Queue tab and Foreground Notification
+- **3 Modes**: Single Video, Playlist, and Audio MP3 (with `--embed-thumbnail --add-metadata`)
+- **Bilingual UI**: Instant **Arabic (RTL) / English (LTR)** switch + Dark & Light themes
+- **Share from YouTube**: Share any video directly to **Rahabi YT Downloader** to auto-preview sizes
+- **Public Output**: Saves completed media into `Downloads/RahabiYT` via `MediaStore`
+- **Slim ABI Split APKs**: Dedicated `arm64-v8a` APK alongside `universal`
 
 ## Build Locally
 
@@ -21,4 +21,6 @@ $env:JAVA_HOME = "C:\Program Files\Java\jdk-21"
 .\gradlew.bat testDebugUnitTest assembleDebug
 ```
 
-Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`
+APK outputs:
+- `app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`
+- `app/build/outputs/apk/debug/app-universal-debug.apk`

@@ -4,8 +4,10 @@ import android.content.Context
 import com.rahabi.ytdownloader.model.AppLanguage
 import com.rahabi.ytdownloader.model.AppSettings
 import com.rahabi.ytdownloader.model.DownloadMode
+import com.rahabi.ytdownloader.model.DownloadTask
 import com.rahabi.ytdownloader.model.HistoryEntry
 import com.rahabi.ytdownloader.model.QualityPreset
+import com.rahabi.ytdownloader.model.TaskStatus
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -61,7 +63,9 @@ class SettingsRepository(context: Context) {
                             uriString = o.getString("uriString"),
                             mimeType = o.getString("mimeType"),
                             mode = mode,
-                            timestampMillis = o.getLong("timestampMillis")
+                            timestampMillis = o.getLong("timestampMillis"),
+                            thumbnailUrl = o.optString("thumbnailUrl").takeIf { it.isNotBlank() },
+                            qualityLabel = o.optString("qualityLabel", "")
                         )
                     )
                 }
@@ -81,10 +85,87 @@ class SettingsRepository(context: Context) {
                     put("mimeType", entry.mimeType)
                     put("mode", entry.mode.name)
                     put("timestampMillis", entry.timestampMillis)
+                    put("thumbnailUrl", entry.thumbnailUrl ?: "")
+                    put("qualityLabel", entry.qualityLabel)
                 }
             )
         }
         prefs.edit().putString(KEY_HISTORY, arr.toString()).apply()
+    }
+
+    fun loadPendingTasks(): List<DownloadTask> {
+        val raw = prefs.getString(KEY_TASKS, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val mode = runCatching { DownloadMode.valueOf(o.getString("mode")) }
+                        .getOrDefault(DownloadMode.SINGLE_VIDEO)
+                    val quality = runCatching { QualityPreset.valueOf(o.getString("quality")) }
+                        .getOrDefault(QualityPreset.COMPATIBLE_1080)
+                    val rawStatus = runCatching { TaskStatus.valueOf(o.getString("status")) }
+                        .getOrDefault(TaskStatus.PAUSED)
+                    // If app was killed mid-download, restore safely as PAUSED so user can resume.
+                    val restoredStatus = when (rawStatus) {
+                        TaskStatus.PREPARING, TaskStatus.DOWNLOADING, TaskStatus.SAVING -> TaskStatus.PAUSED
+                        else -> rawStatus
+                    }
+                    val est = o.optLong("estimatedBytes", -1L).takeIf { it > 0L }
+                    add(
+                        DownloadTask(
+                            id = o.getString("id"),
+                            url = o.getString("url"),
+                            title = o.getString("title"),
+                            thumbnailUrl = o.optString("thumbnailUrl").takeIf { it.isNotBlank() },
+                            mode = mode,
+                            quality = quality,
+                            customFormatSelector = o.optString("customFormatSelector").takeIf { it.isNotBlank() },
+                            qualityLabel = o.optString("qualityLabel", ""),
+                            includeSubtitles = o.optBoolean("includeSubtitles", false),
+                            estimatedBytes = est,
+                            status = restoredStatus,
+                            progress = o.optDouble("progress", 0.0).toFloat(),
+                            speedText = "",
+                            sizeText = o.optString("sizeText", ""),
+                            etaSeconds = -1L,
+                            currentLine = o.optString("currentLine", ""),
+                            errorMessage = o.optString("errorMessage").takeIf { it.isNotBlank() },
+                            savedFileName = o.optString("savedFileName").takeIf { it.isNotBlank() },
+                            createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun savePendingTasks(tasks: List<DownloadTask>) {
+        val arr = JSONArray()
+        tasks.take(MAX_QUEUE_ITEMS).forEach { task ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", task.id)
+                    put("url", task.url)
+                    put("title", task.title)
+                    put("thumbnailUrl", task.thumbnailUrl ?: "")
+                    put("mode", task.mode.name)
+                    put("quality", task.quality.name)
+                    put("customFormatSelector", task.customFormatSelector ?: "")
+                    put("qualityLabel", task.qualityLabel)
+                    put("includeSubtitles", task.includeSubtitles)
+                    put("estimatedBytes", task.estimatedBytes ?: -1L)
+                    put("status", task.status.name)
+                    put("progress", task.progress.toDouble())
+                    put("sizeText", task.sizeText)
+                    put("currentLine", task.currentLine)
+                    put("errorMessage", task.errorMessage ?: "")
+                    put("savedFileName", task.savedFileName ?: "")
+                    put("createdAt", task.createdAt)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_TASKS, arr.toString()).apply()
     }
 
     companion object {
@@ -95,6 +176,8 @@ class SettingsRepository(context: Context) {
         private const val KEY_LANG = "app_language"
         private const val KEY_DARK_THEME = "dark_theme"
         private const val KEY_HISTORY = "download_history"
+        private const val KEY_TASKS = "download_queue_tasks"
         private const val MAX_HISTORY_ITEMS = 50
+        private const val MAX_QUEUE_ITEMS = 40
     }
 }
