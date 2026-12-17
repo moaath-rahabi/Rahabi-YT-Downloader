@@ -10,6 +10,7 @@ import android.webkit.MimeTypeMap
 import com.rahabi.ytdownloader.model.AudioBitrate
 import com.rahabi.ytdownloader.model.DownloadMode
 import com.rahabi.ytdownloader.model.DownloadTask
+import com.rahabi.ytdownloader.model.MediaPlatform
 import com.rahabi.ytdownloader.model.PlaylistEntryItem
 import com.rahabi.ytdownloader.model.PlaylistSummary
 import com.rahabi.ytdownloader.model.QualityOption
@@ -98,10 +99,30 @@ object YtDlpEngine {
         }
     }
 
-    fun isYouTubeUrl(rawUrl: String): Boolean {
-        val host = runCatching { URI(rawUrl.trim()).host?.lowercase(Locale.US) }.getOrNull() ?: return false
-        return host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com")
+    fun detectPlatform(rawUrl: String): MediaPlatform {
+        val host = runCatching { URI(rawUrl.trim()).host?.lowercase(Locale.US) }.getOrNull() ?: return MediaPlatform.OTHER
+        return when {
+            host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com") -> MediaPlatform.YOUTUBE
+            host == "facebook.com" || host.endsWith(".facebook.com") ||
+                host == "fb.watch" || host.endsWith(".fb.watch") ||
+                host == "fb.com" || host.endsWith(".fb.com") -> MediaPlatform.FACEBOOK
+            host == "instagram.com" || host.endsWith(".instagram.com") ||
+                host == "instagr.am" || host.endsWith(".instagr.am") -> MediaPlatform.INSTAGRAM
+            host == "tiktok.com" || host.endsWith(".tiktok.com") -> MediaPlatform.TIKTOK
+            host == "x.com" || host.endsWith(".x.com") ||
+                host == "twitter.com" || host.endsWith(".twitter.com") ||
+                host == "t.co" -> MediaPlatform.TWITTER_X
+            host == "reddit.com" || host.endsWith(".reddit.com") ||
+                host == "redd.it" || host == "v.redd.it" -> MediaPlatform.REDDIT
+            host == "vimeo.com" || host.endsWith(".vimeo.com") -> MediaPlatform.VIMEO
+            host == "soundcloud.com" || host.endsWith(".soundcloud.com") -> MediaPlatform.SOUNDCLOUD
+            else -> MediaPlatform.OTHER
+        }
     }
+
+    fun isSupportedSocialUrl(rawUrl: String): Boolean = detectPlatform(rawUrl) != MediaPlatform.OTHER
+
+    fun isYouTubeUrl(rawUrl: String): Boolean = detectPlatform(rawUrl) == MediaPlatform.YOUTUBE
 
     fun isPurePlaylistUrl(rawUrl: String): Boolean {
         if (!isYouTubeUrl(rawUrl)) return false
@@ -138,7 +159,7 @@ object YtDlpEngine {
 
     fun extractFirstUrl(text: String): String? {
         val match = urlRegex.find(text.trim()) ?: return null
-        return match.value.trimEnd('.', ',', ';', ')', ']')
+        return match.value.trimEnd('.', ',', ';', ')', ']', '،', '؛', '»', '"', '\'')
     }
 
     fun formatBytes(bytes: Long?): String {
@@ -189,9 +210,10 @@ object YtDlpEngine {
         if (formats != null) {
             for (i in 0 until formats.length()) {
                 val f = formats.optJSONObject(i) ?: continue
-                val vcodec = f.optString("vcodec", "none")
-                val acodec = f.optString("acodec", "none")
+                val rawVcodec = f.optString("vcodec", "").trim()
+                val rawAcodec = f.optString("acodec", "").trim()
                 val ext = f.optString("ext", "")
+                val extLower = ext.lowercase(Locale.US)
                 val exactSize = f.optLong("filesize", -1L).takeIf { it > 0L }
                 val approxSize = f.optLong("filesize_approx", -1L).takeIf { it > 0L }
                 val tbr = f.optDouble("tbr", 0.0)
@@ -202,11 +224,11 @@ object YtDlpEngine {
 
                 val bytes = exactSize ?: approxSize ?: estimatedFromBitrate
 
-                if (vcodec == "none" && acodec != "none") {
+                if (rawVcodec == "none" && rawAcodec.isNotEmpty() && rawAcodec != "none") {
                     val audioBytes = exactSize ?: approxSize ?: if (duration > 0L && abr > 0.0) {
                         ((abr * 1000.0 / 8.0) * duration).toLong()
                     } else null
-                    val score = if (ext == "m4a") abr + 20.0 else abr
+                    val score = if (extLower == "m4a") abr + 20.0 else abr
                     if (score >= bestAudioAbr) {
                         bestAudioAbr = score
                         bestAudioBytes = audioBytes ?: bestAudioBytes
@@ -214,17 +236,20 @@ object YtDlpEngine {
                     continue
                 }
 
-                if (vcodec != "none") {
-                    val h = f.optInt("height", 0)
+                val h = f.optInt("height", 0)
+                val isVideoEntry = (rawVcodec.isNotEmpty() && rawVcodec != "none") ||
+                    (rawVcodec.isEmpty() && extLower in setOf("mp4", "webm", "mov") && h > 0)
+
+                if (isVideoEntry) {
                     if (h <= 0) continue
                     val normalizedHeight = standardHeights.firstOrNull { kotlin.math.abs(it - h) <= 40 } ?: h
-                    val isVideoOnly = acodec == "none"
+                    val isVideoOnly = rawAcodec == "none"
                     val current = bestVideoByHeight[normalizedHeight]
                     val candidateBytes = bytes
                     // Prefer entries with known byte size and mp4 container
                     val replace = current == null ||
                         (current.first == null && candidateBytes != null) ||
-                        (ext == "mp4" && candidateBytes != null && (current.first == null || candidateBytes > 0L))
+                        (extLower == "mp4" && candidateBytes != null && (current.first == null || candidateBytes > 0L))
                     if (replace) {
                         bestVideoByHeight[normalizedHeight] = candidateBytes to isVideoOnly
                     }
@@ -241,7 +266,7 @@ object YtDlpEngine {
                 isVideoOnly -> videoBytes + (bestAudioBytes ?: 0L)
                 else -> videoBytes
             }
-            val selector = "bestvideo[height<=$h][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=$h]+bestaudio/best[height<=$h]"
+            val selector = "bestvideo[height<=$h][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=$h]+bestaudio/best[height<=$h][ext=mp4]/best[height<=$h]/best"
             options += QualityOption(
                 id = "video_$h",
                 label = "${h}p MP4",
@@ -259,7 +284,7 @@ object YtDlpEngine {
                 label = "1080p MP4",
                 height = 1080,
                 ext = "mp4",
-                formatSelector = "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080]/best",
+                formatSelector = "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best[height<=1080]/best",
                 estimatedBytes = null,
                 isAudioOnly = false
             )
@@ -268,7 +293,7 @@ object YtDlpEngine {
                 label = "720p MP4",
                 height = 720,
                 ext = "mp4",
-                formatSelector = "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720]/best",
+                formatSelector = "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best[height<=720]/best",
                 estimatedBytes = null,
                 isAudioOnly = false
             )
@@ -290,7 +315,8 @@ object YtDlpEngine {
             uploader = uploader,
             durationSeconds = duration,
             thumbnailUrl = thumbnail,
-            options = options
+            options = options,
+            platform = detectPlatform(sourceUrl)
         )
     }
 
@@ -305,7 +331,8 @@ object YtDlpEngine {
             uploader = uploader,
             durationSeconds = 0L,
             thumbnailUrl = thumbnail,
-            options = emptyList()
+            options = emptyList(),
+            platform = detectPlatform(sourceUrl)
         )
     }
 
@@ -325,10 +352,16 @@ object YtDlpEngine {
     }
 
     suspend fun fetchQuickOEmbedPreview(rawUrl: String): VideoPreview? = withContext(Dispatchers.IO) {
-        if (!isYouTubeUrl(rawUrl)) return@withContext null
+        val platform = detectPlatform(rawUrl)
+        val encoded = runCatching { URLEncoder.encode(rawUrl.trim(), "UTF-8") }.getOrNull() ?: return@withContext null
+        val oEmbedEndpoint = when (platform) {
+            MediaPlatform.YOUTUBE -> "https://www.youtube.com/oembed?url=$encoded&format=json"
+            MediaPlatform.TIKTOK -> "https://www.tiktok.com/oembed?url=$encoded"
+            MediaPlatform.VIMEO -> "https://vimeo.com/api/oembed.json?url=$encoded"
+            else -> return@withContext null
+        }
         runCatching {
-            val encoded = URLEncoder.encode(rawUrl.trim(), "UTF-8")
-            val endpoint = URL("https://www.youtube.com/oembed?url=$encoded&format=json")
+            val endpoint = URL(oEmbedEndpoint)
             val conn = (endpoint.openConnection() as HttpURLConnection).apply {
                 connectTimeout = 3000
                 readTimeout = 3000
@@ -487,6 +520,8 @@ object YtDlpEngine {
             "--newline" to null,
             "--continue" to null,
             "--part" to null,
+            "--socket-timeout" to "20",
+            "--retries" to "3",
             "-o" to outputTemplate
         )
 
@@ -516,18 +551,20 @@ object YtDlpEngine {
         } else {
             when (quality) {
                 QualityPreset.ULTRA_4K -> {
-                    args += "-f" to "bestvideo[height<=2160][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=2160]+bestaudio/best[height<=2160]"
+                    args += "-f" to "bestvideo[height<=2160][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=2160]+bestaudio/best[height<=2160][ext=mp4]/best[ext=mp4]/best"
                     args += "--merge-output-format" to "mp4"
                 }
                 QualityPreset.COMPATIBLE_1080 -> {
-                    args += "-f" to "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best"
+                    args += "-f" to "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best[ext=mp4]/best"
+                    args += "--merge-output-format" to "mp4"
                 }
                 QualityPreset.BEST -> {
-                    args += "-f" to "bestvideo+bestaudio/best"
+                    args += "-f" to "bestvideo+bestaudio/best[ext=mp4]/best"
                     args += "--merge-output-format" to "mp4"
                 }
                 QualityPreset.DATA_SAVER_720 -> {
-                    args += "-f" to "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best"
+                    args += "-f" to "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best[ext=mp4]/best"
+                    args += "--merge-output-format" to "mp4"
                 }
             }
         }
@@ -675,7 +712,7 @@ object YtDlpEngine {
                 put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
                 put(
                     MediaStore.MediaColumns.RELATIVE_PATH,
-                    "${Environment.DIRECTORY_DOWNLOADS}/RahabiYT"
+                    "${Environment.DIRECTORY_DOWNLOADS}/RahabiDownloader"
                 )
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
@@ -707,7 +744,7 @@ object YtDlpEngine {
             @Suppress("DEPRECATION")
             val targetDir = File(
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                "RahabiYT"
+                "RahabiDownloader"
             ).apply { mkdirs() }
             val destFile = File(targetDir, cleanName)
             sourceFile.copyTo(destFile, overwrite = true)

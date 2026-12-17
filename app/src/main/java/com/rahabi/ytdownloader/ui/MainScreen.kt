@@ -126,6 +126,7 @@ import com.rahabi.ytdownloader.model.AudioBitrate
 import com.rahabi.ytdownloader.model.DownloadMode
 import com.rahabi.ytdownloader.model.DownloadTask
 import com.rahabi.ytdownloader.model.HistoryEntry
+import com.rahabi.ytdownloader.model.MediaPlatform
 import com.rahabi.ytdownloader.model.PlaylistEntryItem
 import com.rahabi.ytdownloader.model.QualityOption
 import com.rahabi.ytdownloader.model.QualityPreset
@@ -396,24 +397,24 @@ private fun DownloadTabContent(
     val colors = MaterialTheme.rahabiColors
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    var clipboardYtUrl by remember { mutableStateOf<String?>(null) }
+    var clipboardSocialUrl by remember { mutableStateOf<String?>(null) }
 
-    fun scanClipboardForYoutube() {
+    fun scanClipboardForSupportedLink() {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         val clip = cm?.primaryClip?.getItemAt(0)?.text?.toString()
         val found = clip?.let { YtDlpEngine.extractFirstUrl(it) }
-            ?.takeIf { YtDlpEngine.isYouTubeUrl(it) }
-        clipboardYtUrl = found
+            ?.takeIf { YtDlpEngine.isSupportedSocialUrl(it) }
+        clipboardSocialUrl = found
     }
 
     LaunchedEffect(Unit) {
-        scanClipboardForYoutube()
+        scanClipboardForSupportedLink()
     }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                scanClipboardForYoutube()
+                scanClipboardForSupportedLink()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -470,12 +471,30 @@ private fun DownloadTabContent(
                 }
             )
 
+            // Supported Platforms Hint OR Detected Platform Badge
+            val inputPlatform = remember(urlInput) {
+                YtDlpEngine.extractFirstUrl(urlInput)?.let { YtDlpEngine.detectPlatform(it) }
+            }
+            if (inputPlatform != null && inputPlatform != MediaPlatform.OTHER) {
+                PlatformBadge(platform = inputPlatform)
+            } else if (urlInput.isBlank()) {
+                Text(
+                    text = strings.supportedPlatformsHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
             // Auto-detected Clipboard Chip
-            val suggestedClip = clipboardYtUrl?.takeIf {
+            val suggestedClip = clipboardSocialUrl?.takeIf {
                 it != YtDlpEngine.extractFirstUrl(urlInput)
             }
             AnimatedVisibility(visible = suggestedClip != null) {
                 suggestedClip?.let { link ->
+                    val clipPlatform = YtDlpEngine.detectPlatform(link)
+                    val chipText = "${clipPlatform.displayName} · ${strings.clipboardDetectedSuffix}"
                     Surface(
                         onClick = { onPasteAndFetch(link) },
                         shape = RoundedCornerShape(12.dp),
@@ -495,7 +514,7 @@ private fun DownloadTabContent(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = strings.clipboardDetected,
+                                text = chipText,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = colors.emerald,
                                 maxLines = 1,
@@ -711,14 +730,25 @@ private fun DownloadTabContent(
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                     )
                                 }
-                            } else if (info.uploader.isNotBlank()) {
-                                Text(
-                                    text = info.uploader,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.emerald,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                            } else {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (info.platform != MediaPlatform.OTHER) {
+                                        PlatformBadge(platform = info.platform)
+                                    }
+                                    if (info.uploader.isNotBlank()) {
+                                        Text(
+                                            text = info.uploader,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.emerald,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -935,6 +965,36 @@ private fun DownloadTabContent(
             enabled = !isExpandingPlaylist,
             onClick = onEnqueue
         )
+    }
+}
+
+@Composable
+private fun PlatformBadge(platform: MediaPlatform) {
+    val colors = MaterialTheme.rahabiColors
+    val accent = Color(platform.colorHex)
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = accent.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(accent)
+            )
+            Text(
+                text = platform.displayName,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = colors.textPrimary,
+                maxLines = 1
+            )
+        }
     }
 }
 

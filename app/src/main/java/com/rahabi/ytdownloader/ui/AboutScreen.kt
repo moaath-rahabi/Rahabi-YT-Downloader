@@ -171,7 +171,7 @@ fun AboutScreen(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "Rahabi YT Downloader",
+                            text = "Rahabi Downloader",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = colors.textPrimary
                         )

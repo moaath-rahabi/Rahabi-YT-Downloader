@@ -3,6 +3,7 @@ package com.rahabi.ytdownloader
 import com.rahabi.ytdownloader.engine.YtDlpEngine
 import com.rahabi.ytdownloader.model.AudioBitrate
 import com.rahabi.ytdownloader.model.DownloadMode
+import com.rahabi.ytdownloader.model.MediaPlatform
 import com.rahabi.ytdownloader.model.QualityPreset
 import com.rahabi.ytdownloader.model.VideoPreview
 import org.junit.Assert.assertEquals
@@ -242,5 +243,63 @@ class YtDlpEngineTest {
             audioBitrate = AudioBitrate.KBPS_192
         )
         assertTrue(argsMp3.any { it.first == "--audio-quality" && it.second == "192K" })
+    }
+
+    @Test
+    fun detectPlatform_identifiesAllMajorSocialMediaPlatforms() {
+        assertEquals(MediaPlatform.YOUTUBE, YtDlpEngine.detectPlatform("https://youtu.be/abc"))
+        assertEquals(MediaPlatform.FACEBOOK, YtDlpEngine.detectPlatform("https://fb.watch/xyz123/"))
+        assertEquals(MediaPlatform.FACEBOOK, YtDlpEngine.detectPlatform("https://www.facebook.com/reel/12345"))
+        assertEquals(MediaPlatform.INSTAGRAM, YtDlpEngine.detectPlatform("https://www.instagram.com/reel/Cxyz123/"))
+        assertEquals(MediaPlatform.TIKTOK, YtDlpEngine.detectPlatform("https://vm.tiktok.com/ZM12345/"))
+        assertEquals(MediaPlatform.TWITTER_X, YtDlpEngine.detectPlatform("https://x.com/user/status/123456"))
+        assertEquals(MediaPlatform.REDDIT, YtDlpEngine.detectPlatform("https://www.reddit.com/r/kotlin/comments/123/demo/"))
+        assertEquals(MediaPlatform.VIMEO, YtDlpEngine.detectPlatform("https://vimeo.com/1234567"))
+        assertEquals(MediaPlatform.SOUNDCLOUD, YtDlpEngine.detectPlatform("https://soundcloud.com/artist/track"))
+        assertEquals(MediaPlatform.OTHER, YtDlpEngine.detectPlatform("https://example.com/clip.mp4"))
+    }
+
+    @Test
+    fun extractFirstUrl_cleansMixedSocialShareText() {
+        val raw = "شاهد هذا المقطع الرائع: https://www.instagram.com/reel/Cxyz123/?igsh=abc»،"
+        assertEquals(
+            "https://www.instagram.com/reel/Cxyz123/?igsh=abc",
+            YtDlpEngine.extractFirstUrl(raw)
+        )
+    }
+
+    @Test
+    fun parseVideoMetadataJson_handlesMergedSocialFormatsWithoutExplicitVcodec() {
+        val socialJson = """
+            {
+              "title": "Social Clip",
+              "uploader": "Creator",
+              "duration": 30,
+              "formats": [
+                {"format_id": "sd", "ext": "mp4", "height": 480, "filesize": 4000000},
+                {"format_id": "hd", "ext": "mp4", "height": 720, "filesize": 8500000}
+              ]
+            }
+        """.trimIndent()
+
+        val preview = YtDlpEngine.parseVideoMetadataJson(socialJson, "https://www.facebook.com/reel/123")
+        assertEquals(MediaPlatform.FACEBOOK, preview.platform)
+        val hdOpt = preview.options.firstOrNull { it.height == 720 }
+        assertNotNull(hdOpt)
+        assertEquals(8_500_000L, hdOpt?.estimatedBytes)
+    }
+
+    @Test
+    fun buildRequestArgs_videoPresetsIncludeSafeMp4Fallback() {
+        val args1080 = YtDlpEngine.buildRequestArgs(
+            outputTemplate = "/tmp/%(title)s.%(ext)s",
+            mode = DownloadMode.SINGLE_VIDEO,
+            quality = QualityPreset.COMPATIBLE_1080,
+            includeSubtitles = false
+        )
+        val formatArg = args1080.firstOrNull { it.first == "-f" }?.second ?: ""
+        assertTrue(formatArg.endsWith("/best"))
+        assertTrue(args1080.any { it.first == "--merge-output-format" && it.second == "mp4" })
+        assertTrue(args1080.any { it.first == "--retries" && it.second == "3" })
     }
 }

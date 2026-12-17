@@ -19,6 +19,18 @@ enum class AudioBitrate(val kbps: Int, val ytDlpArg: String, val label: String) 
     KBPS_128(128, "128K", "128kbps")
 }
 
+enum class MediaPlatform(val displayName: String, val colorHex: Long) {
+    YOUTUBE("YouTube", 0xFFFF0033),
+    FACEBOOK("Facebook", 0xFF1877F2),
+    INSTAGRAM("Instagram", 0xFFE1306C),
+    TIKTOK("TikTok", 0xFF00D4C8),
+    TWITTER_X("X / Twitter", 0xFF94A3B8),
+    REDDIT("Reddit", 0xFFFF4500),
+    VIMEO("Vimeo", 0xFF1AB7EA),
+    SOUNDCLOUD("SoundCloud", 0xFFFF5500),
+    OTHER("Web Video", 0xFF00E699)
+}
+
 enum class AppLanguage {
     EN,
     AR
@@ -64,7 +76,8 @@ data class VideoPreview(
     val durationSeconds: Long,
     val thumbnailUrl: String?,
     val options: List<QualityOption>,
-    val playlistItemCount: Int = 0
+    val playlistItemCount: Int = 0,
+    val platform: MediaPlatform = MediaPlatform.OTHER
 )
 
 data class DownloadTask(
@@ -78,6 +91,7 @@ data class DownloadTask(
     val qualityLabel: String = "",
     val audioBitrate: AudioBitrate = AudioBitrate.KBPS_320,
     val durationSeconds: Long = 0L,
+    val platform: MediaPlatform = MediaPlatform.OTHER,
     val includeSubtitles: Boolean = false,
     val estimatedBytes: Long? = null,
     val playlistTitle: String? = null,

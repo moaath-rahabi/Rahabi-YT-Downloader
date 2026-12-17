@@ -258,7 +258,7 @@ class DownloadService : Service() {
                     savedFileName = lastSaved.fileName,
                     savedUriString = lastSaved.uri.toString(),
                     savedMimeType = lastSaved.mimeType,
-                    currentLine = "Saved to Downloads/RahabiYT: ${lastSaved.fileName}"
+                    currentLine = "Saved to Downloads/RahabiDownloader: ${lastSaved.fileName}"
                 )
             }
             DownloadStateHolder.appendLog("Completed: ${lastSaved.fileName}")

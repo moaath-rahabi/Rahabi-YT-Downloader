@@ -7,6 +7,7 @@ import com.rahabi.ytdownloader.model.AudioBitrate
 import com.rahabi.ytdownloader.model.DownloadMode
 import com.rahabi.ytdownloader.model.DownloadTask
 import com.rahabi.ytdownloader.model.HistoryEntry
+import com.rahabi.ytdownloader.model.MediaPlatform
 import com.rahabi.ytdownloader.model.QualityPreset
 import com.rahabi.ytdownloader.model.TaskStatus
 import org.json.JSONArray
@@ -141,6 +142,9 @@ class SettingsRepository(context: Context) {
                         .let { runCatching { AudioBitrate.valueOf(it) }.getOrNull() }
                         ?: AudioBitrate.KBPS_320
                     val est = o.optLong("estimatedBytes", -1L).takeIf { it > 0L }
+                    val platform = o.optString("platform", MediaPlatform.OTHER.name)
+                        .let { runCatching { MediaPlatform.valueOf(it) }.getOrNull() }
+                        ?: MediaPlatform.OTHER
                     add(
                         DownloadTask(
                             id = o.getString("id"),
@@ -153,6 +157,7 @@ class SettingsRepository(context: Context) {
                             qualityLabel = o.optString("qualityLabel", ""),
                             audioBitrate = bitrate,
                             durationSeconds = o.optLong("durationSeconds", 0L),
+                            platform = platform,
                             includeSubtitles = o.optBoolean("includeSubtitles", false),
                             estimatedBytes = est,
                             playlistTitle = o.optString("playlistTitle").takeIf { it.isNotBlank() },
@@ -191,6 +196,7 @@ class SettingsRepository(context: Context) {
                     put("qualityLabel", task.qualityLabel)
                     put("audioBitrate", task.audioBitrate.name)
                     put("durationSeconds", task.durationSeconds)
+                    put("platform", task.platform.name)
                     put("includeSubtitles", task.includeSubtitles)
                     put("estimatedBytes", task.estimatedBytes ?: -1L)
                     put("playlistTitle", task.playlistTitle ?: "")
