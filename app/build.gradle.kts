@@ -1,8 +1,21 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.isFile) {
+        keystorePropertiesFile.inputStream().use { load(it) }
+    }
+}
+
+fun signingProp(propKey: String, envKey: String): String? =
+    keystoreProperties.getProperty(propKey)?.takeIf { it.isNotBlank() }
+        ?: System.getenv(envKey)?.takeIf { it.isNotBlank() }
 
 android {
     namespace = "com.rahabi.ytdownloader"
@@ -12,8 +25,8 @@ android {
         applicationId = "com.rahabi.ytdownloader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.4.0"
+        versionCode = 8
+        versionName = "1.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -27,9 +40,29 @@ android {
         }
     }
 
+    signingConfigs {
+        val storePath = signingProp("storeFile", "RAHABIDL_STORE_FILE")
+        val storePwd = signingProp("storePassword", "RAHABIDL_STORE_PASSWORD")
+        val alias = signingProp("keyAlias", "RAHABIDL_KEY_ALIAS")
+        val keyPwd = signingProp("keyPassword", "RAHABIDL_KEY_PASSWORD")
+        val resolvedStoreFile = storePath?.let { rootProject.file(it) }
+        if (resolvedStoreFile != null && resolvedStoreFile.isFile &&
+            storePwd != null && alias != null && keyPwd != null
+        ) {
+            create("release") {
+                storeFile = resolvedStoreFile
+                storePassword = storePwd
+                keyAlias = alias
+                keyPassword = keyPwd
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            isDebuggable = false
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

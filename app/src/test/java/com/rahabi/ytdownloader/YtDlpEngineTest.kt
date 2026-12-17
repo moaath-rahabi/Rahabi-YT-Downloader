@@ -302,4 +302,51 @@ class YtDlpEngineTest {
         assertTrue(args1080.any { it.first == "--merge-output-format" && it.second == "mp4" })
         assertTrue(args1080.any { it.first == "--retries" && it.second == "3" })
     }
+
+    @Test
+    fun requestArgsBuilders_includeCookiesFlagOnlyWhenProvided() {
+        val cookiePath = "/data/user/0/com.rahabi.ytdownloader/no_backup/cookies/cookies_instagram.txt"
+
+        val metaWithout = YtDlpEngine.buildMetadataRequestArgs(isYouTube = false)
+        assertFalse(metaWithout.any { it.first == "--cookies" })
+
+        val metaWith = YtDlpEngine.buildMetadataRequestArgs(isYouTube = false, cookiesFilePath = cookiePath)
+        assertTrue(metaWith.any { it.first == "--cookies" && it.second == cookiePath })
+
+        val plWithout = YtDlpEngine.buildPlaylistFlatRequestArgs()
+        assertFalse(plWithout.any { it.first == "--cookies" })
+
+        val plWith = YtDlpEngine.buildPlaylistFlatRequestArgs(cookiesFilePath = cookiePath)
+        assertTrue(plWith.any { it.first == "--cookies" && it.second == cookiePath })
+
+        val dlWithout = YtDlpEngine.buildRequestArgs(
+            outputTemplate = "/tmp/%(title)s.%(ext)s",
+            mode = DownloadMode.SINGLE_VIDEO,
+            quality = QualityPreset.COMPATIBLE_1080,
+            includeSubtitles = false
+        )
+        assertFalse(dlWithout.any { it.first == "--cookies" })
+
+        val dlWith = YtDlpEngine.buildRequestArgs(
+            outputTemplate = "/tmp/%(title)s.%(ext)s",
+            mode = DownloadMode.SINGLE_VIDEO,
+            quality = QualityPreset.COMPATIBLE_1080,
+            includeSubtitles = false,
+            cookiesFilePath = cookiePath
+        )
+        assertTrue(dlWith.any { it.first == "--cookies" && it.second == cookiePath })
+    }
+
+    @Test
+    fun isAuthRequiredError_detectsLoginAndSessionErrorsOnly() {
+        assertTrue(YtDlpEngine.isAuthRequiredError("ERROR: [Instagram] XYZ: Login required to access this content"))
+        assertTrue(YtDlpEngine.isAuthRequiredError("Use --cookies-from-browser or --cookies for the authentication"))
+        assertTrue(YtDlpEngine.isAuthRequiredError("This video is Private. Sign in to confirm your age."))
+        assertTrue(YtDlpEngine.isAuthRequiredError("Instagram API is not granting access: rate-limit reached or login required"))
+        assertTrue(YtDlpEngine.isAuthRequiredError("HTTP Error 403: Forbidden"))
+
+        assertFalse(YtDlpEngine.isAuthRequiredError(null))
+        assertFalse(YtDlpEngine.isAuthRequiredError("Unable to resolve host www.youtube.com: No address associated"))
+        assertFalse(YtDlpEngine.isAuthRequiredError("Socket timed out after 15 seconds"))
+    }
 }

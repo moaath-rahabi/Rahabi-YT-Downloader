@@ -7,6 +7,7 @@ import com.rahabi.ytdownloader.BuildConfig
 import com.rahabi.ytdownloader.data.SettingsRepository
 import com.rahabi.ytdownloader.engine.AppUpdateInfo
 import com.rahabi.ytdownloader.engine.AppUpdater
+import com.rahabi.ytdownloader.engine.CookieStore
 import com.rahabi.ytdownloader.engine.YtDlpEngine
 import com.rahabi.ytdownloader.model.AppLanguage
 import com.rahabi.ytdownloader.model.AppSettings
@@ -14,10 +15,12 @@ import com.rahabi.ytdownloader.model.AudioBitrate
 import com.rahabi.ytdownloader.model.DownloadMode
 import com.rahabi.ytdownloader.model.DownloadTask
 import com.rahabi.ytdownloader.model.HistoryEntry
+import com.rahabi.ytdownloader.model.LinkedAccountStatus
 import com.rahabi.ytdownloader.model.PlaylistEntryItem
 import com.rahabi.ytdownloader.model.PlaylistSummary
 import com.rahabi.ytdownloader.model.QualityOption
 import com.rahabi.ytdownloader.model.QualityPreset
+import com.rahabi.ytdownloader.model.SocialAccountPlatform
 import com.rahabi.ytdownloader.model.TaskStatus
 import com.rahabi.ytdownloader.model.VideoPreview
 import com.rahabi.ytdownloader.service.DownloadService
@@ -94,6 +97,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _bannerMessage = MutableStateFlow<String?>(null)
     val bannerMessage: StateFlow<String?> = _bannerMessage.asStateFlow()
+
+    private val _linkedAccounts = MutableStateFlow(CookieStore.getLinkedStatuses(application))
+    val linkedAccounts: StateFlow<List<LinkedAccountStatus>> = _linkedAccounts.asStateFlow()
 
     val tasks: StateFlow<List<DownloadTask>> = DownloadStateHolder.tasks
     val logs: StateFlow<List<String>> = DownloadStateHolder.logs
@@ -299,6 +305,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleTheme() {
         updateSettings { it.copy(darkTheme = !it.darkTheme) }
+    }
+
+    fun setUseCookies(enabled: Boolean) {
+        updateSettings { it.copy(useCookies = enabled) }
+        YtDlpEngine.clearPreviewCache()
+    }
+
+    fun savePlatformCookies(platform: SocialAccountPlatform): Boolean {
+        val strings = stringsFor(_settings.value.language)
+        val result = CookieStore.saveCookiesFromWebView(getApplication(), platform)
+        if (!result.success) {
+            _bannerMessage.value = strings.accountNoCookiesFound
+            return false
+        }
+        _linkedAccounts.value = CookieStore.getLinkedStatuses(getApplication())
+        YtDlpEngine.clearPreviewCache()
+        _bannerMessage.value = "${platform.displayName}: ${strings.accountConnectedToast}"
+
+        val extracted = YtDlpEngine.extractFirstUrl(_urlInput.value)
+        if (extracted != null &&
+            YtDlpEngine.detectPlatform(extracted) == platform.mediaPlatform &&
+            _previewError.value != null
+        ) {
+            fetchPreview()
+        }
+        return true
+    }
+
+    fun disconnectPlatform(platform: SocialAccountPlatform) {
+        val strings = stringsFor(_settings.value.language)
+        CookieStore.disconnectPlatform(getApplication(), platform)
+        _linkedAccounts.value = CookieStore.getLinkedStatuses(getApplication())
+        YtDlpEngine.clearPreviewCache()
+        _bannerMessage.value = "${platform.displayName}: ${strings.accountDisconnectedToast}"
     }
 
     fun enqueueDownload(onEnqueued: () -> Unit = {}) {

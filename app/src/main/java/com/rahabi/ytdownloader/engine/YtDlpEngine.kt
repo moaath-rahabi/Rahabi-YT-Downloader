@@ -336,7 +336,10 @@ object YtDlpEngine {
         )
     }
 
-    fun buildMetadataRequestArgs(isYouTube: Boolean): List<Pair<String, String?>> {
+    fun buildMetadataRequestArgs(
+        isYouTube: Boolean,
+        cookiesFilePath: String? = null
+    ): List<Pair<String, String?>> {
         val args = mutableListOf<Pair<String, String?>>(
             "--dump-single-json" to null,
             "--no-playlist" to null,
@@ -348,7 +351,27 @@ object YtDlpEngine {
         if (isYouTube) {
             args += "--extractor-args" to "youtube:player_client=android_vr,android,web"
         }
+        if (!cookiesFilePath.isNullOrBlank()) {
+            args += "--cookies" to cookiesFilePath
+        }
         return args
+    }
+
+    fun isAuthRequiredError(errorMessage: String?): Boolean {
+        val msg = errorMessage?.lowercase(Locale.US) ?: return false
+        return msg.contains("login required") ||
+            msg.contains("sign in") ||
+            msg.contains("cookies") ||
+            msg.contains("private") ||
+            msg.contains("registered users") ||
+            msg.contains("rate-limit reached") ||
+            msg.contains("empty media response") ||
+            msg.contains("confirm your age") ||
+            msg.contains("not available to anonymous") ||
+            msg.contains("only available for registered") ||
+            msg.contains("requested content is not available") ||
+            msg.contains("http error 401") ||
+            msg.contains("http error 403")
     }
 
     suspend fun fetchQuickOEmbedPreview(rawUrl: String): VideoPreview? = withContext(Dispatchers.IO) {
@@ -381,10 +404,14 @@ object YtDlpEngine {
         }.getOrNull()
     }
 
-    private fun executeMetadataRequest(rawUrl: String, isYouTube: Boolean): VideoPreview {
+    private fun executeMetadataRequest(
+        rawUrl: String,
+        isYouTube: Boolean,
+        cookiesFilePath: String? = null
+    ): VideoPreview {
         val processId = "meta_${UUID.randomUUID()}"
         val request = YoutubeDLRequest(rawUrl).apply {
-            buildMetadataRequestArgs(isYouTube).forEach { (flag, value) ->
+            buildMetadataRequestArgs(isYouTube, cookiesFilePath).forEach { (flag, value) ->
                 if (value == null) addOption(flag) else addOption(flag, value)
             }
         }
@@ -404,14 +431,16 @@ object YtDlpEngine {
     suspend fun fetchVideoMetadata(context: Context, rawUrl: String): VideoPreview = withContext(Dispatchers.IO) {
         getCachedPreview(rawUrl)?.let { return@withContext it }
         ensureInitialized(context)
-        val youtube = isYouTubeUrl(rawUrl)
+        val platform = detectPlatform(rawUrl)
+        val youtube = platform == MediaPlatform.YOUTUBE
+        val cookiesPath = CookieStore.getActiveCookiesFilePath(context, platform)
         val result = try {
-            executeMetadataRequest(rawUrl, isYouTube = youtube)
+            executeMetadataRequest(rawUrl, isYouTube = youtube, cookiesFilePath = cookiesPath)
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
             if (youtube) {
-                executeMetadataRequest(rawUrl, isYouTube = false)
+                executeMetadataRequest(rawUrl, isYouTube = false, cookiesFilePath = cookiesPath)
             } else {
                 throw t
             }
@@ -472,20 +501,27 @@ object YtDlpEngine {
         return PlaylistSummary(title = title, entries = items)
     }
 
-    fun buildPlaylistFlatRequestArgs(): List<Pair<String, String?>> = listOf(
-        "--flat-playlist" to null,
-        "--dump-single-json" to null,
-        "--no-warnings" to null,
-        "--skip-download" to null,
-        "--socket-timeout" to "15"
-    )
+    fun buildPlaylistFlatRequestArgs(cookiesFilePath: String? = null): List<Pair<String, String?>> {
+        val args = mutableListOf<Pair<String, String?>>(
+            "--flat-playlist" to null,
+            "--dump-single-json" to null,
+            "--no-warnings" to null,
+            "--skip-download" to null,
+            "--socket-timeout" to "15"
+        )
+        if (!cookiesFilePath.isNullOrBlank()) {
+            args += "--cookies" to cookiesFilePath
+        }
+        return args
+    }
 
     suspend fun fetchPlaylistEntries(context: Context, rawUrl: String): PlaylistSummary = withContext(Dispatchers.IO) {
         getCachedPlaylist(rawUrl)?.let { return@withContext it }
         ensureInitialized(context)
+        val cookiesPath = CookieStore.getActiveCookiesFilePath(context, detectPlatform(rawUrl))
         val processId = "pl_${UUID.randomUUID()}"
         val request = YoutubeDLRequest(rawUrl).apply {
-            buildPlaylistFlatRequestArgs().forEach { (flag, value) ->
+            buildPlaylistFlatRequestArgs(cookiesPath).forEach { (flag, value) ->
                 if (value == null) addOption(flag) else addOption(flag, value)
             }
         }
@@ -513,7 +549,8 @@ object YtDlpEngine {
         includeSubtitles: Boolean,
         customFormatSelector: String? = null,
         archiveFilePath: String? = null,
-        audioBitrate: AudioBitrate = AudioBitrate.KBPS_320
+        audioBitrate: AudioBitrate = AudioBitrate.KBPS_320,
+        cookiesFilePath: String? = null
     ): List<Pair<String, String?>> {
         val args = mutableListOf<Pair<String, String?>>(
             "--no-mtime" to null,
@@ -524,6 +561,10 @@ object YtDlpEngine {
             "--retries" to "3",
             "-o" to outputTemplate
         )
+
+        if (!cookiesFilePath.isNullOrBlank()) {
+            args += "--cookies" to cookiesFilePath
+        }
 
         if (mode == DownloadMode.AUDIO_MP3) {
             args += "--no-playlist" to null
@@ -638,6 +679,7 @@ object YtDlpEngine {
         }
 
         val request = YoutubeDLRequest(task.url)
+        val cookiesPath = CookieStore.getActiveCookiesFilePath(context, detectPlatform(task.url))
         buildRequestArgs(
             outputTemplate = outputTemplate,
             mode = task.mode,
@@ -645,7 +687,8 @@ object YtDlpEngine {
             includeSubtitles = task.includeSubtitles,
             customFormatSelector = task.customFormatSelector,
             archiveFilePath = archivePath,
-            audioBitrate = task.audioBitrate
+            audioBitrate = task.audioBitrate,
+            cookiesFilePath = cookiesPath
         ).forEach { (flag, value) ->
             if (value == null) request.addOption(flag) else request.addOption(flag, value)
         }

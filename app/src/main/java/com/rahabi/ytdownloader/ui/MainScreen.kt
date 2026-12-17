@@ -47,6 +47,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -57,6 +58,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -119,6 +121,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.rahabi.ytdownloader.engine.CookieStore
 import com.rahabi.ytdownloader.engine.YtDlpEngine
 import com.rahabi.ytdownloader.model.AppLanguage
 import com.rahabi.ytdownloader.model.AppSettings
@@ -126,10 +129,12 @@ import com.rahabi.ytdownloader.model.AudioBitrate
 import com.rahabi.ytdownloader.model.DownloadMode
 import com.rahabi.ytdownloader.model.DownloadTask
 import com.rahabi.ytdownloader.model.HistoryEntry
+import com.rahabi.ytdownloader.model.LinkedAccountStatus
 import com.rahabi.ytdownloader.model.MediaPlatform
 import com.rahabi.ytdownloader.model.PlaylistEntryItem
 import com.rahabi.ytdownloader.model.QualityOption
 import com.rahabi.ytdownloader.model.QualityPreset
+import com.rahabi.ytdownloader.model.SocialAccountPlatform
 import com.rahabi.ytdownloader.model.TaskStatus
 import com.rahabi.ytdownloader.model.VideoPreview
 import com.rahabi.ytdownloader.ui.components.CircularIconAction
@@ -165,6 +170,7 @@ fun MainScreen(viewModel: MainViewModel) {
     val isUpdating by viewModel.isUpdatingEngine.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val bannerMessage by viewModel.bannerMessage.collectAsStateWithLifecycle()
+    val linkedAccounts by viewModel.linkedAccounts.collectAsStateWithLifecycle()
 
     val colors = MaterialTheme.rahabiColors
     val strings = remember(settings.language) { stringsFor(settings.language) }
@@ -176,8 +182,9 @@ fun MainScreen(viewModel: MainViewModel) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showPlaylistSheet by remember { mutableStateOf(false) }
     var showAboutScreen by remember { mutableStateOf(false) }
+    var activeLoginPlatform by remember { mutableStateOf<SocialAccountPlatform?>(null) }
 
-    BackHandler(enabled = showAboutScreen) {
+    BackHandler(enabled = showAboutScreen && activeLoginPlatform == null) {
         showAboutScreen = false
     }
 
@@ -198,16 +205,30 @@ fun MainScreen(viewModel: MainViewModel) {
     }
 
     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
-        if (showAboutScreen) {
+        val loginPlatform = activeLoginPlatform
+        if (loginPlatform != null) {
+            SocialLoginScreen(
+                platform = loginPlatform,
+                strings = strings,
+                horizontalPad = horizontalPad,
+                onSaveSession = { viewModel.savePlatformCookies(loginPlatform) },
+                onBack = { activeLoginPlatform = null }
+            )
+        } else if (showAboutScreen) {
             AboutScreen(
                 strings = strings,
                 language = settings.language,
                 horizontalPad = horizontalPad,
                 updateState = updateState,
                 isUpdatingEngine = isUpdating,
+                useCookies = settings.useCookies,
+                linkedAccounts = linkedAccounts,
                 onBack = { showAboutScreen = false },
                 onCheckAppUpdate = { viewModel.checkForAppUpdate(manual = true) },
-                onUpdateEngine = viewModel::updateYtDlp
+                onUpdateEngine = viewModel::updateYtDlp,
+                onToggleUseCookies = viewModel::setUseCookies,
+                onConnectAccount = { activeLoginPlatform = it },
+                onDisconnectAccount = viewModel::disconnectPlatform
             )
         } else {
             Scaffold(
@@ -292,10 +313,12 @@ fun MainScreen(viewModel: MainViewModel) {
                                     isCompactWidth = isCompactWidth,
                                     horizontalPad = horizontalPad,
                                     bottomContentPadding = bottomContentPadding,
+                                    linkedAccounts = linkedAccounts,
                                     onUrlChange = viewModel::onUrlChange,
                                     onPasteAndFetch = viewModel::applySharedText,
                                     onFetchPreview = viewModel::fetchPreview,
                                     onOpenPlaylistPicker = { showPlaylistSheet = true },
+                                    onConnectAccount = { activeLoginPlatform = it },
                                     onSelectOption = viewModel::selectQualityOption,
                                     onModeChange = viewModel::setMode,
                                     onQualityChange = viewModel::setQuality,
@@ -382,10 +405,12 @@ private fun DownloadTabContent(
     isCompactWidth: Boolean,
     horizontalPad: Dp,
     bottomContentPadding: Dp,
+    linkedAccounts: List<LinkedAccountStatus>,
     onUrlChange: (String) -> Unit,
     onPasteAndFetch: (String) -> Unit,
     onFetchPreview: () -> Unit,
     onOpenPlaylistPicker: () -> Unit,
+    onConnectAccount: (SocialAccountPlatform) -> Unit,
     onSelectOption: (QualityOption) -> Unit,
     onModeChange: (DownloadMode) -> Unit,
     onQualityChange: (QualityPreset) -> Unit,
@@ -471,12 +496,54 @@ private fun DownloadTabContent(
                 }
             )
 
-            // Supported Platforms Hint OR Detected Platform Badge
+            // Supported Platforms Hint OR Detected Platform Badge + Account Cookie Shortcut
             val inputPlatform = remember(urlInput) {
                 YtDlpEngine.extractFirstUrl(urlInput)?.let { YtDlpEngine.detectPlatform(it) }
             }
+            val inputAccountPlatform = inputPlatform?.let { CookieStore.platformForMedia(it) }
+            val inputAccountLinked = inputAccountPlatform != null &&
+                linkedAccounts.any { it.platform == inputAccountPlatform && it.isConnected }
             if (inputPlatform != null && inputPlatform != MediaPlatform.OTHER) {
-                PlatformBadge(platform = inputPlatform)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    PlatformBadge(platform = inputPlatform)
+                    if (inputAccountPlatform != null) {
+                        val linkedAndActive = inputAccountLinked && settings.useCookies
+                        Surface(
+                            onClick = { onConnectAccount(inputAccountPlatform) },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (linkedAndActive) colors.emeraldTint else colors.elevatedSurface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (linkedAndActive) colors.emeraldBorder else colors.cardBorder
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (linkedAndActive) Icons.Default.CheckCircle else Icons.Default.Lock,
+                                    contentDescription = null,
+                                    tint = if (linkedAndActive) colors.emerald else colors.textMuted,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = if (linkedAndActive) strings.linkedLocallyBadge else strings.linkForStoriesChip,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (linkedAndActive) FontWeight.SemiBold else FontWeight.Normal
+                                    ),
+                                    color = if (linkedAndActive) colors.emerald else colors.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
             } else if (urlInput.isBlank()) {
                 Text(
                     text = strings.supportedPlatformsHint,
@@ -619,15 +686,55 @@ private fun DownloadTabContent(
             }
         }
 
-        // Preview Error
+        // Preview Error + Smart Auth-Error Recovery Card
         AnimatedVisibility(visible = previewError != null && !isLoadingPreview && !isLoadingSizes) {
             previewError?.let { err ->
-                Text(
-                    text = err,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.destructive,
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                )
+                val detectedPlatform = YtDlpEngine.extractFirstUrl(urlInput)
+                    ?.let { YtDlpEngine.detectPlatform(it) }
+                val authAccountPlatform = detectedPlatform?.let { CookieStore.platformForMedia(it) }
+                val alreadyLinked = authAccountPlatform != null &&
+                    linkedAccounts.any { it.platform == authAccountPlatform && it.isConnected }
+                val isAuthError = YtDlpEngine.isAuthRequiredError(err)
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.destructive,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                    if (isAuthError && authAccountPlatform != null) {
+                        RahabiCard(borderColor = colors.emeraldBorder, contentPadding = 12.dp) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = null,
+                                    tint = colors.emerald,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = strings.authErrorPromptTitle,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.textPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            EmeraldGradientButton(
+                                text = if (alreadyLinked) {
+                                    "${strings.authErrorReconnectButton} (${authAccountPlatform.displayName})"
+                                } else {
+                                    "${strings.authErrorConnectButton} (${authAccountPlatform.displayName})"
+                                },
+                                icon = Icons.Default.Link,
+                                minHeight = 44.dp,
+                                onClick = { onConnectAccount(authAccountPlatform) }
+                            )
+                        }
+                    }
+                }
             }
         }
 

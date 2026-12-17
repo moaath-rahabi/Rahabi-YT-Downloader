@@ -31,6 +31,82 @@ enum class MediaPlatform(val displayName: String, val colorHex: Long) {
     OTHER("Web Video", 0xFF00E699)
 }
 
+enum class SocialAccountPlatform(
+    val id: String,
+    val mediaPlatform: MediaPlatform,
+    val displayName: String,
+    val loginUrl: String,
+    val cookieQueryUrls: List<String>,
+    val netscapeDomains: List<String>,
+    val requiredAuthCookies: Set<String>,
+    val anyAuthCookies: Set<String>
+) {
+    INSTAGRAM(
+        id = "instagram",
+        mediaPlatform = MediaPlatform.INSTAGRAM,
+        displayName = "Instagram",
+        loginUrl = "https://www.instagram.com/accounts/login/",
+        cookieQueryUrls = listOf(
+            "https://www.instagram.com",
+            "https://instagram.com",
+            "https://i.instagram.com"
+        ),
+        netscapeDomains = listOf(".instagram.com"),
+        requiredAuthCookies = setOf("sessionid"),
+        anyAuthCookies = emptySet()
+    ),
+    FACEBOOK(
+        id = "facebook",
+        mediaPlatform = MediaPlatform.FACEBOOK,
+        displayName = "Facebook",
+        loginUrl = "https://m.facebook.com/login/",
+        cookieQueryUrls = listOf(
+            "https://m.facebook.com",
+            "https://www.facebook.com",
+            "https://facebook.com",
+            "https://mbasic.facebook.com"
+        ),
+        netscapeDomains = listOf(".facebook.com"),
+        requiredAuthCookies = setOf("c_user", "xs"),
+        anyAuthCookies = emptySet()
+    ),
+    TWITTER_X(
+        id = "twitter_x",
+        mediaPlatform = MediaPlatform.TWITTER_X,
+        displayName = "X / Twitter",
+        loginUrl = "https://x.com/i/flow/login",
+        cookieQueryUrls = listOf(
+            "https://x.com",
+            "https://twitter.com",
+            "https://mobile.x.com"
+        ),
+        netscapeDomains = listOf(".x.com", ".twitter.com"),
+        requiredAuthCookies = setOf("auth_token"),
+        anyAuthCookies = emptySet()
+    ),
+    TIKTOK(
+        id = "tiktok",
+        mediaPlatform = MediaPlatform.TIKTOK,
+        displayName = "TikTok",
+        loginUrl = "https://www.tiktok.com/login",
+        cookieQueryUrls = listOf(
+            "https://www.tiktok.com",
+            "https://m.tiktok.com",
+            "https://tiktok.com"
+        ),
+        netscapeDomains = listOf(".tiktok.com"),
+        requiredAuthCookies = emptySet(),
+        anyAuthCookies = setOf("sessionid", "sid_tt", "uid_tt")
+    )
+}
+
+data class LinkedAccountStatus(
+    val platform: SocialAccountPlatform,
+    val isConnected: Boolean,
+    val cookieCount: Int = 0,
+    val linkedAtMs: Long = 0L
+)
+
 enum class AppLanguage {
     EN,
     AR
@@ -121,7 +197,8 @@ data class AppSettings(
     val audioBitrate: AudioBitrate = AudioBitrate.KBPS_320,
     val includeSubtitles: Boolean = false,
     val language: AppLanguage = AppLanguage.AR,
-    val darkTheme: Boolean = true
+    val darkTheme: Boolean = true,
+    val useCookies: Boolean = true
 )
 
 data class HistoryEntry(

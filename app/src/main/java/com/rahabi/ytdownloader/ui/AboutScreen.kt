@@ -33,12 +33,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.Public
@@ -50,9 +54,12 @@ import androidx.compose.material.icons.filled.Web
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -60,6 +67,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -77,6 +85,8 @@ import com.rahabi.ytdownloader.R
 import com.rahabi.ytdownloader.engine.AppUpdater
 import com.rahabi.ytdownloader.engine.YtDlpEngine
 import com.rahabi.ytdownloader.model.AppLanguage
+import com.rahabi.ytdownloader.model.LinkedAccountStatus
+import com.rahabi.ytdownloader.model.SocialAccountPlatform
 import com.rahabi.ytdownloader.ui.components.CircularIconAction
 import com.rahabi.ytdownloader.ui.components.EmeraldGradientButton
 import com.rahabi.ytdownloader.ui.components.EmeraldProgressBar
@@ -99,9 +109,14 @@ fun AboutScreen(
     horizontalPad: Dp,
     updateState: AppUpdateUiState,
     isUpdatingEngine: Boolean,
+    useCookies: Boolean,
+    linkedAccounts: List<LinkedAccountStatus>,
     onBack: () -> Unit,
     onCheckAppUpdate: () -> Unit,
-    onUpdateEngine: () -> Unit
+    onUpdateEngine: () -> Unit,
+    onToggleUseCookies: (Boolean) -> Unit,
+    onConnectAccount: (SocialAccountPlatform) -> Unit,
+    onDisconnectAccount: (SocialAccountPlatform) -> Unit
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.rahabiColors
@@ -289,7 +304,192 @@ fun AboutScreen(
                 }
             }
 
-            // Card 2: App Features
+            // Card 2: Connected Accounts (Local Cookies)
+            RahabiCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = null,
+                        tint = colors.emerald,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = strings.accountsSectionTitle,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = colors.textPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Text(
+                    text = strings.accountsSectionSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textMuted
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = colors.elevatedSurface,
+                    border = BorderStroke(1.dp, colors.cardBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = strings.useCookiesLabel,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textPrimary
+                            )
+                            Text(
+                                text = strings.useCookiesHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textMuted
+                            )
+                        }
+                        Switch(
+                            checked = useCookies,
+                            onCheckedChange = onToggleUseCookies,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = colors.onEmerald,
+                                checkedTrackColor = colors.emerald,
+                                uncheckedThumbColor = colors.textMuted,
+                                uncheckedTrackColor = colors.surface,
+                                uncheckedBorderColor = colors.cardBorder
+                            )
+                        )
+                    }
+                }
+
+                linkedAccounts.forEachIndexed { idx, status ->
+                    val accent = Color(status.platform.mediaPlatform.colorHex)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(accent.copy(alpha = 0.14f))
+                                .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(accent)
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = status.platform.displayName,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (status.isConnected) {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = null,
+                                        tint = colors.emerald,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                                Text(
+                                    text = if (status.isConnected) {
+                                        if (status.cookieCount > 0) {
+                                            "${strings.accountConnected} · ${status.cookieCount} ${strings.cookiesCountSuffix}"
+                                        } else {
+                                            strings.accountConnected
+                                        }
+                                    } else {
+                                        strings.accountNotConnected
+                                    },
+                                    style = TabularNumberStyle.copy(fontSize = 11.sp),
+                                    color = if (status.isConnected) colors.emerald else colors.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = { onConnectAccount(status.platform) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (status.isConnected) colors.elevatedSurface else colors.emeraldTint,
+                            border = BorderStroke(
+                                1.dp,
+                                if (status.isConnected) colors.cardBorder else colors.emeraldBorder
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Link,
+                                    contentDescription = null,
+                                    tint = colors.emerald,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = if (status.isConnected) strings.reconnectAccount else strings.connectAccount,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.emerald,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        if (status.isConnected) {
+                            IconButton(
+                                onClick = { onDisconnectAccount(status.platform) },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteOutline,
+                                    contentDescription = strings.disconnectAccount,
+                                    tint = colors.destructive,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (idx < linkedAccounts.lastIndex) {
+                        HorizontalDivider(color = colors.cardBorder)
+                    }
+                }
+            }
+
+            // Card 3: App Features
             RahabiCard {
                 Text(
                     text = strings.featuresSectionTitle,
@@ -302,7 +502,8 @@ fun AboutScreen(
                     Triple(Icons.Default.MusicNote, strings.feat2Title, strings.feat2Desc),
                     Triple(Icons.AutoMirrored.Filled.PlaylistPlay, strings.feat3Title, strings.feat3Desc),
                     Triple(Icons.Default.PauseCircle, strings.feat4Title, strings.feat4Desc),
-                    Triple(Icons.Default.Translate, strings.feat5Title, strings.feat5Desc)
+                    Triple(Icons.Default.Translate, strings.feat5Title, strings.feat5Desc),
+                    Triple(Icons.Default.Lock, strings.feat6Title, strings.feat6Desc)
                 )
                 features.forEachIndexed { idx, (icon, title, desc) ->
                     Row(

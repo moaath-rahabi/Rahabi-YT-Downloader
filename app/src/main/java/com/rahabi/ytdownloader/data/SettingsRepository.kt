@@ -9,6 +9,7 @@ import com.rahabi.ytdownloader.model.DownloadTask
 import com.rahabi.ytdownloader.model.HistoryEntry
 import com.rahabi.ytdownloader.model.MediaPlatform
 import com.rahabi.ytdownloader.model.QualityPreset
+import com.rahabi.ytdownloader.model.SocialAccountPlatform
 import com.rahabi.ytdownloader.model.TaskStatus
 import org.json.JSONArray
 import org.json.JSONObject
@@ -32,13 +33,15 @@ class SettingsRepository(context: Context) {
             ?: AppLanguage.AR
         val subs = prefs.getBoolean(KEY_SUBTITLES, false)
         val dark = prefs.getBoolean(KEY_DARK_THEME, true)
+        val useCookies = prefs.getBoolean(KEY_USE_COOKIES, true)
         return AppSettings(
             defaultMode = mode,
             defaultQuality = quality,
             audioBitrate = bitrate,
             includeSubtitles = subs,
             language = lang,
-            darkTheme = dark
+            darkTheme = dark,
+            useCookies = useCookies
         )
     }
 
@@ -50,8 +53,35 @@ class SettingsRepository(context: Context) {
             .putBoolean(KEY_SUBTITLES, settings.includeSubtitles)
             .putString(KEY_LANG, settings.language.name)
             .putBoolean(KEY_DARK_THEME, settings.darkTheme)
+            .putBoolean(KEY_USE_COOKIES, settings.useCookies)
             .apply()
     }
+
+    fun isUseCookiesEnabled(): Boolean = prefs.getBoolean(KEY_USE_COOKIES, true)
+
+    fun saveAccountLinked(
+        platform: SocialAccountPlatform,
+        cookieCount: Int,
+        timestampMs: Long = System.currentTimeMillis()
+    ) {
+        prefs.edit()
+            .putInt("${KEY_ACCOUNT_COUNT_PREFIX}${platform.id}", cookieCount)
+            .putLong("${KEY_ACCOUNT_TIME_PREFIX}${platform.id}", timestampMs)
+            .apply()
+    }
+
+    fun clearAccountLinked(platform: SocialAccountPlatform) {
+        prefs.edit()
+            .remove("${KEY_ACCOUNT_COUNT_PREFIX}${platform.id}")
+            .remove("${KEY_ACCOUNT_TIME_PREFIX}${platform.id}")
+            .apply()
+    }
+
+    fun loadAccountLinkedAt(platform: SocialAccountPlatform): Long =
+        prefs.getLong("${KEY_ACCOUNT_TIME_PREFIX}${platform.id}", 0L)
+
+    fun loadAccountCookieCount(platform: SocialAccountPlatform): Int =
+        prefs.getInt("${KEY_ACCOUNT_COUNT_PREFIX}${platform.id}", 0)
 
     fun loadLastUpdateCheckMs(): Long = prefs.getLong(KEY_LAST_UPDATE_CHECK_MS, 0L)
 
@@ -225,6 +255,9 @@ class SettingsRepository(context: Context) {
         private const val KEY_SUBTITLES = "include_subtitles"
         private const val KEY_LANG = "app_language"
         private const val KEY_DARK_THEME = "dark_theme"
+        private const val KEY_USE_COOKIES = "use_social_cookies"
+        private const val KEY_ACCOUNT_COUNT_PREFIX = "linked_cookie_count_"
+        private const val KEY_ACCOUNT_TIME_PREFIX = "linked_cookie_time_"
         private const val KEY_HISTORY = "download_history"
         private const val KEY_TASKS = "download_queue_tasks"
         private const val KEY_LAST_UPDATE_CHECK_MS = "last_app_update_check_ms"
