@@ -14,7 +14,9 @@ import com.rahabi.ytdownloader.MainActivity
 import com.rahabi.ytdownloader.R
 import com.rahabi.ytdownloader.RahabiYtApp
 import com.rahabi.ytdownloader.data.SettingsRepository
+import com.rahabi.ytdownloader.engine.SavedMediaResult
 import com.rahabi.ytdownloader.engine.YtDlpEngine
+import com.rahabi.ytdownloader.model.DownloadMode
 import com.rahabi.ytdownloader.model.DownloadTask
 import com.rahabi.ytdownloader.model.HistoryEntry
 import com.rahabi.ytdownloader.model.TaskStatus
@@ -70,6 +72,27 @@ class DownloadService : Service() {
                     }
                     persistQueue()
                 }
+            }
+
+            ACTION_PAUSE_ALL -> {
+                val activeId = currentTaskId
+                if (activeId != null) {
+                    pauseRequestedTaskId = activeId
+                    YtDlpEngine.cancel(activeId)
+                }
+                DownloadStateHolder.updateAllTasks { task ->
+                    if (task.status == TaskStatus.QUEUED || task.isRunning) {
+                        task.copy(
+                            status = TaskStatus.PAUSED,
+                            speedText = "",
+                            etaSeconds = -1L,
+                            currentLine = "Paused (${task.progress.toInt()}%)"
+                        )
+                    } else {
+                        task
+                    }
+                }
+                persistQueue()
             }
 
             ACTION_CANCEL_TASK -> {
@@ -134,12 +157,25 @@ class DownloadService : Service() {
         DownloadStateHolder.appendLog("Starting: ${task.title} (${task.url})")
         persistQueue()
 
+        val savedCount = java.util.concurrent.atomic.AtomicInteger(0)
+
         try {
             val savedItems = YtDlpEngine.downloadTask(
                 context = applicationContext,
-                task = task
+                task = task,
+                onFileSaved = { item ->
+                    val count = savedCount.incrementAndGet()
+                    recordSavedItem(task, item)
+                    if (task.mode == DownloadMode.PLAYLIST) {
+                        DownloadStateHolder.appendLog("Saved playlist item #$count: ${item.fileName}")
+                    }
+                }
             ) { progress, eta, line ->
                 val (sizeText, speedText) = YtDlpEngine.parseProgressMetrics(line)
+                val plProgress = if (task.mode == DownloadMode.PLAYLIST) {
+                    YtDlpEngine.parsePlaylistItemProgress(line)
+                } else null
+
                 DownloadStateHolder.updateTask(task.id) { current ->
                     if (current.status == TaskStatus.PAUSED || current.status == TaskStatus.CANCELLED) {
                         current
@@ -150,6 +186,8 @@ class DownloadService : Service() {
                             etaSeconds = eta,
                             sizeText = sizeText.ifEmpty { current.sizeText },
                             speedText = speedText.ifEmpty { current.speedText },
+                            playlistIndex = plProgress?.first ?: current.playlistIndex,
+                            playlistTotal = plProgress?.second ?: current.playlistTotal,
                             currentLine = line.trim().ifEmpty { current.currentLine }
                         )
                     }
@@ -161,6 +199,7 @@ class DownloadService : Service() {
                     lastNotifUpdateMs = now
                     val pct = progress.toInt().coerceIn(0, 100)
                     val parts = buildList {
+                        plProgress?.let { add("${it.first}/${it.second}") }
                         add("$pct%")
                         if (speedText.isNotEmpty()) add(speedText)
                         if (eta > 0) add("ETA ${eta}s")
@@ -179,8 +218,14 @@ class DownloadService : Service() {
             }
 
             if (pauseRequestedTaskId == task.id) {
+                val partialCount = savedCount.get()
                 DownloadStateHolder.updateTask(task.id) {
-                    it.copy(status = TaskStatus.PAUSED, speedText = "", etaSeconds = -1L)
+                    it.copy(
+                        status = TaskStatus.PAUSED,
+                        speedText = "",
+                        etaSeconds = -1L,
+                        currentLine = if (partialCount > 0) "Paused ($partialCount saved in Library)" else it.currentLine
+                    )
                 }
                 DownloadStateHolder.appendLog("Paused: ${task.title}")
                 persistQueue()
@@ -203,44 +248,32 @@ class DownloadService : Service() {
                 return
             }
 
-            DownloadStateHolder.updateTask(task.id) {
-                it.copy(status = TaskStatus.SAVING, progress = 100f, speedText = "")
-            }
-
-            savedItems.forEach { item ->
-                DownloadStateHolder.emitHistory(
-                    HistoryEntry(
-                        id = UUID.randomUUID().toString(),
-                        title = item.title,
-                        fileName = item.fileName,
-                        uriString = item.uri.toString(),
-                        mimeType = item.mimeType,
-                        mode = task.mode,
-                        timestampMillis = System.currentTimeMillis(),
-                        thumbnailUrl = task.thumbnailUrl,
-                        qualityLabel = task.qualityLabel
-                    )
-                )
-            }
-
-            val finalName = savedItems.last().fileName
+            val lastSaved = savedItems.last()
             DownloadStateHolder.updateTask(task.id) {
                 it.copy(
                     status = TaskStatus.COMPLETED,
                     progress = 100f,
                     etaSeconds = 0L,
                     speedText = "",
-                    savedFileName = finalName,
-                    currentLine = "Saved to Downloads/RahabiYT: $finalName"
+                    savedFileName = lastSaved.fileName,
+                    savedUriString = lastSaved.uri.toString(),
+                    savedMimeType = lastSaved.mimeType,
+                    currentLine = "Saved to Downloads/RahabiYT: ${lastSaved.fileName}"
                 )
             }
-            DownloadStateHolder.appendLog("Completed: $finalName")
+            DownloadStateHolder.appendLog("Completed: ${lastSaved.fileName}")
             persistQueue()
-            notifyResult(notificationManager, "Download complete", finalName)
+            notifyResult(notificationManager, "Download complete", lastSaved.fileName)
         } catch (_: CancellationException) {
             if (pauseRequestedTaskId == task.id) {
+                val partialCount = savedCount.get()
                 DownloadStateHolder.updateTask(task.id) {
-                    it.copy(status = TaskStatus.PAUSED, speedText = "", etaSeconds = -1L)
+                    it.copy(
+                        status = TaskStatus.PAUSED,
+                        speedText = "",
+                        etaSeconds = -1L,
+                        currentLine = if (partialCount > 0) "Paused ($partialCount saved in Library)" else it.currentLine
+                    )
                 }
             } else if (cancelRequestedTaskId == task.id) {
                 YtDlpEngine.cleanupTaskFiles(applicationContext, task.id)
@@ -248,10 +281,16 @@ class DownloadService : Service() {
             }
             persistQueue()
         } catch (t: Throwable) {
+            val partialCount = savedCount.get()
             when {
                 pauseRequestedTaskId == task.id -> {
                     DownloadStateHolder.updateTask(task.id) {
-                        it.copy(status = TaskStatus.PAUSED, speedText = "", etaSeconds = -1L)
+                        it.copy(
+                            status = TaskStatus.PAUSED,
+                            speedText = "",
+                            etaSeconds = -1L,
+                            currentLine = if (partialCount > 0) "Paused ($partialCount saved in Library)" else it.currentLine
+                        )
                     }
                     DownloadStateHolder.appendLog("Paused (resumable): ${task.title}")
                 }
@@ -261,22 +300,39 @@ class DownloadService : Service() {
                 }
                 else -> {
                     val msg = t.message ?: "Download failed"
+                    val displayMsg = if (partialCount > 0) "$msg ($partialCount saved in Library)" else msg
                     DownloadStateHolder.updateTask(task.id) {
                         it.copy(
                             status = TaskStatus.FAILED,
                             speedText = "",
-                            errorMessage = msg,
-                            currentLine = msg
+                            errorMessage = displayMsg,
+                            currentLine = displayMsg
                         )
                     }
-                    DownloadStateHolder.appendLog("ERROR: $msg")
-                    notifyResult(notificationManager, "Download failed", "${task.title}: $msg")
+                    DownloadStateHolder.appendLog("ERROR: $displayMsg")
+                    notifyResult(notificationManager, "Download failed", "${task.title}: $displayMsg")
                 }
             }
             persistQueue()
         } finally {
             currentTaskId = null
         }
+    }
+
+    private fun recordSavedItem(task: DownloadTask, item: SavedMediaResult) {
+        val entry = HistoryEntry(
+            id = UUID.randomUUID().toString(),
+            title = item.title,
+            fileName = item.fileName,
+            uriString = item.uri.toString(),
+            mimeType = item.mimeType,
+            mode = task.mode,
+            timestampMillis = System.currentTimeMillis(),
+            thumbnailUrl = task.thumbnailUrl,
+            qualityLabel = task.qualityLabel
+        )
+        repo.prependHistory(entry)
+        DownloadStateHolder.tryEmitHistory(entry)
     }
 
     private fun persistQueue() {
@@ -355,6 +411,7 @@ class DownloadService : Service() {
     companion object {
         const val ACTION_PROCESS_QUEUE = "com.rahabi.ytdownloader.action.PROCESS_QUEUE"
         const val ACTION_PAUSE_TASK = "com.rahabi.ytdownloader.action.PAUSE_TASK"
+        const val ACTION_PAUSE_ALL = "com.rahabi.ytdownloader.action.PAUSE_ALL"
         const val ACTION_CANCEL_TASK = "com.rahabi.ytdownloader.action.CANCEL_TASK"
         const val EXTRA_TASK_ID = "extra_task_id"
 
@@ -376,6 +433,13 @@ class DownloadService : Service() {
             val intent = Intent(context, DownloadService::class.java).apply {
                 action = ACTION_PAUSE_TASK
                 putExtra(EXTRA_TASK_ID, taskId)
+            }
+            context.startService(intent)
+        }
+
+        fun pauseAll(context: Context) {
+            val intent = Intent(context, DownloadService::class.java).apply {
+                action = ACTION_PAUSE_ALL
             }
             context.startService(intent)
         }

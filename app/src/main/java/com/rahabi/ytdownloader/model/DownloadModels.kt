@@ -38,13 +38,26 @@ data class QualityOption(
     val isAudioOnly: Boolean
 )
 
+data class PlaylistEntryItem(
+    val id: String,
+    val url: String,
+    val title: String,
+    val thumbnailUrl: String?
+)
+
+data class PlaylistSummary(
+    val title: String,
+    val entries: List<PlaylistEntryItem>
+)
+
 data class VideoPreview(
     val url: String,
     val title: String,
     val uploader: String,
     val durationSeconds: Long,
     val thumbnailUrl: String?,
-    val options: List<QualityOption>
+    val options: List<QualityOption>,
+    val playlistItemCount: Int = 0
 )
 
 data class DownloadTask(
@@ -58,6 +71,9 @@ data class DownloadTask(
     val qualityLabel: String = "",
     val includeSubtitles: Boolean = false,
     val estimatedBytes: Long? = null,
+    val playlistTitle: String? = null,
+    val playlistIndex: Int = 0,
+    val playlistTotal: Int = 0,
     val status: TaskStatus = TaskStatus.QUEUED,
     val progress: Float = 0f,
     val speedText: String = "",
@@ -66,6 +82,8 @@ data class DownloadTask(
     val currentLine: String = "",
     val errorMessage: String? = null,
     val savedFileName: String? = null,
+    val savedUriString: String? = null,
+    val savedMimeType: String? = null,
     val createdAt: Long = System.currentTimeMillis()
 ) {
     val isRunning: Boolean

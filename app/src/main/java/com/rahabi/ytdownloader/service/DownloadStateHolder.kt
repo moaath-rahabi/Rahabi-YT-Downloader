@@ -21,7 +21,7 @@ object DownloadStateHolder {
     private val _logs = MutableStateFlow<List<String>>(emptyList())
     val logs: StateFlow<List<String>> = _logs.asStateFlow()
 
-    private val _completedHistory = MutableSharedFlow<HistoryEntry>(extraBufferCapacity = 32)
+    private val _completedHistory = MutableSharedFlow<HistoryEntry>(extraBufferCapacity = 128)
     val completedHistory: SharedFlow<HistoryEntry> = _completedHistory.asSharedFlow()
 
     fun hydrateTasks(saved: List<DownloadTask>) {
@@ -31,7 +31,13 @@ object DownloadStateHolder {
     }
 
     fun enqueueTask(task: DownloadTask) {
-        _tasks.update { current -> listOf(task) + current }
+        _tasks.update { current -> current + task }
+    }
+
+    fun enqueueTasks(newTasks: List<DownloadTask>) {
+        if (newTasks.isNotEmpty()) {
+            _tasks.update { current -> current + newTasks }
+        }
     }
 
     fun updateTask(taskId: String, transform: (DownloadTask) -> DownloadTask) {
@@ -40,12 +46,16 @@ object DownloadStateHolder {
         }
     }
 
+    fun updateAllTasks(transform: (DownloadTask) -> DownloadTask) {
+        _tasks.update { current -> current.map(transform) }
+    }
+
     fun removeTask(taskId: String) {
         _tasks.update { current -> current.filterNot { it.id == taskId } }
     }
 
     fun nextQueuedTask(): DownloadTask? =
-        _tasks.value.lastOrNull { it.status == TaskStatus.QUEUED }
+        _tasks.value.firstOrNull { it.status == TaskStatus.QUEUED }
 
     fun appendLog(line: String) {
         val cleaned = line.trim()
@@ -61,5 +71,9 @@ object DownloadStateHolder {
 
     suspend fun emitHistory(entry: HistoryEntry) {
         _completedHistory.emit(entry)
+    }
+
+    fun tryEmitHistory(entry: HistoryEntry) {
+        _completedHistory.tryEmit(entry)
     }
 }

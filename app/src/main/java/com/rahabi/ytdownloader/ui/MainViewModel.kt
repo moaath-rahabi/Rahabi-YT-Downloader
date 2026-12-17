@@ -10,6 +10,7 @@ import com.rahabi.ytdownloader.model.AppSettings
 import com.rahabi.ytdownloader.model.DownloadMode
 import com.rahabi.ytdownloader.model.DownloadTask
 import com.rahabi.ytdownloader.model.HistoryEntry
+import com.rahabi.ytdownloader.model.PlaylistSummary
 import com.rahabi.ytdownloader.model.QualityOption
 import com.rahabi.ytdownloader.model.QualityPreset
 import com.rahabi.ytdownloader.model.TaskStatus
@@ -17,6 +18,7 @@ import com.rahabi.ytdownloader.model.VideoPreview
 import com.rahabi.ytdownloader.service.DownloadService
 import com.rahabi.ytdownloader.service.DownloadStateHolder
 import com.yausername.youtubedl_android.YoutubeDL
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -50,6 +52,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isLoadingPreview = MutableStateFlow(false)
     val isLoadingPreview: StateFlow<Boolean> = _isLoadingPreview.asStateFlow()
 
+    private val _isLoadingSizes = MutableStateFlow(false)
+    val isLoadingSizes: StateFlow<Boolean> = _isLoadingSizes.asStateFlow()
+
+    private val _isExpandingPlaylist = MutableStateFlow(false)
+    val isExpandingPlaylist: StateFlow<Boolean> = _isExpandingPlaylist.asStateFlow()
+
     private val _previewError = MutableStateFlow<String?>(null)
     val previewError: StateFlow<String?> = _previewError.asStateFlow()
 
@@ -67,11 +75,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         DownloadStateHolder.hydrateTasks(repo.loadPendingTasks())
         viewModelScope.launch {
+            runCatching { YtDlpEngine.ensureInitialized(getApplication()) }
+        }
+        viewModelScope.launch {
             DownloadStateHolder.completedHistory.collect { newItem ->
                 _history.update { current ->
-                    val updated = listOf(newItem) + current
-                    repo.saveHistory(updated)
-                    updated
+                    if (current.any { it.id == newItem.id }) current else listOf(newItem) + current
                 }
             }
         }
@@ -80,10 +89,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onUrlChange(value: String) {
         _urlInput.value = value
         _urlError.value = null
-        if (_preview.value != null && YtDlpEngine.extractFirstUrl(value) != _preview.value?.url) {
+        val extracted = YtDlpEngine.extractFirstUrl(value)
+        if (extracted != null && YtDlpEngine.isPurePlaylistUrl(extracted) &&
+            _settings.value.defaultMode != DownloadMode.PLAYLIST
+        ) {
+            updateSettings { it.copy(defaultMode = DownloadMode.PLAYLIST) }
+        }
+        if (_preview.value != null && extracted != _preview.value?.url) {
+            previewJob?.cancel()
             _preview.value = null
             _selectedOptionId.value = null
             _previewError.value = null
+            _isLoadingPreview.value = false
+            _isLoadingSizes.value = false
         }
     }
 
@@ -92,6 +110,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val extracted = YtDlpEngine.extractFirstUrl(rawText) ?: rawText.trim()
         _urlInput.value = extracted
         _urlError.value = null
+        if (YtDlpEngine.isPurePlaylistUrl(extracted) &&
+            _settings.value.defaultMode != DownloadMode.PLAYLIST
+        ) {
+            updateSettings { it.copy(defaultMode = DownloadMode.PLAYLIST) }
+        }
         fetchPreview()
     }
 
@@ -104,20 +127,78 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         previewJob?.cancel()
-        _isLoadingPreview.value = true
         _previewError.value = null
 
+        val isPlaylistTarget = YtDlpEngine.isPurePlaylistUrl(extracted) ||
+            (_settings.value.defaultMode == DownloadMode.PLAYLIST && YtDlpEngine.hasPlaylistParam(extracted))
+
+        if (isPlaylistTarget) {
+            _preview.value = null
+            _selectedOptionId.value = null
+            _isLoadingPreview.value = true
+            _isLoadingSizes.value = false
+
+            previewJob = viewModelScope.launch {
+                runCatching {
+                    YtDlpEngine.fetchPlaylistEntries(getApplication(), extracted)
+                }.onSuccess { pl ->
+                    _preview.value = VideoPreview(
+                        url = extracted,
+                        title = pl.title,
+                        uploader = "${pl.entries.size} ${strings.videosCountLabel}",
+                        durationSeconds = 0L,
+                        thumbnailUrl = pl.entries.firstOrNull()?.thumbnailUrl,
+                        options = emptyList(),
+                        playlistItemCount = pl.entries.size
+                    )
+                    _previewError.value = null
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
+                    _previewError.value = err.localizedMessage ?: "Failed to fetch playlist info"
+                }
+                _isLoadingPreview.value = false
+                _isLoadingSizes.value = false
+            }
+            return
+        }
+
+        YtDlpEngine.getCachedPreview(extracted)?.let { cached ->
+            _preview.value = cached
+            _selectedOptionId.value = pickDefaultOption(cached, _settings.value)?.id
+            _isLoadingPreview.value = false
+            _isLoadingSizes.value = false
+            return
+        }
+
+        _preview.value = null
+        _selectedOptionId.value = null
+        _isLoadingPreview.value = true
+        _isLoadingSizes.value = true
+
         previewJob = viewModelScope.launch {
+            var fullLoaded = false
+            val quickJob = launch {
+                val quick = YtDlpEngine.fetchQuickOEmbedPreview(extracted)
+                if (quick != null && !fullLoaded) {
+                    _preview.value = quick
+                    _isLoadingPreview.value = false
+                }
+            }
+
             runCatching {
                 YtDlpEngine.fetchVideoMetadata(getApplication(), extracted)
             }.onSuccess { info ->
+                fullLoaded = true
+                quickJob.cancel()
                 _preview.value = info
-                val defaultOpt = pickDefaultOption(info, _settings.value)
-                _selectedOptionId.value = defaultOpt?.id
+                _selectedOptionId.value = pickDefaultOption(info, _settings.value)?.id
+                _previewError.value = null
             }.onFailure { err ->
+                if (err is CancellationException) throw err
                 _previewError.value = err.localizedMessage ?: "Failed to fetch info"
             }
             _isLoadingPreview.value = false
+            _isLoadingSizes.value = false
         }
     }
 
@@ -158,12 +239,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         updateSettings { it.copy(darkTheme = !it.darkTheme) }
     }
 
-    fun enqueueDownload(): Boolean {
+    fun enqueueDownload(onEnqueued: () -> Unit = {}) {
         val strings = stringsFor(_settings.value.language)
         val extracted = YtDlpEngine.extractFirstUrl(_urlInput.value)
         if (extracted == null) {
             _urlError.value = strings.invalidUrl
-            return false
+            return
         }
 
         val currentSettings = _settings.value
@@ -181,6 +262,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             currentSettings.defaultQuality == QualityPreset.COMPATIBLE_1080 -> "1080p"
             currentSettings.defaultQuality == QualityPreset.BEST -> "Best"
             else -> "720p"
+        }
+
+        if (effectiveMode == DownloadMode.PLAYLIST) {
+            if (_isExpandingPlaylist.value) return
+            val cachedPl = YtDlpEngine.getCachedPlaylist(extracted)
+            if (cachedPl != null && cachedPl.entries.isNotEmpty()) {
+                enqueuePlaylistSummary(cachedPl, currentSettings, fallbackLabel, strings)
+                onEnqueued()
+                return
+            }
+
+            _isExpandingPlaylist.value = true
+            viewModelScope.launch {
+                try {
+                    val summary = runCatching {
+                        YtDlpEngine.fetchPlaylistEntries(getApplication(), extracted)
+                    }.getOrNull()
+
+                    if (summary != null && summary.entries.isNotEmpty()) {
+                        enqueuePlaylistSummary(summary, currentSettings, fallbackLabel, strings)
+                    } else {
+                        val fallbackTask = DownloadTask(
+                            id = "task_${UUID.randomUUID()}",
+                            url = extracted,
+                            title = currentPreview?.title ?: extracted,
+                            thumbnailUrl = currentPreview?.thumbnailUrl,
+                            mode = DownloadMode.PLAYLIST,
+                            quality = currentSettings.defaultQuality,
+                            customFormatSelector = chosenOption?.takeUnless { it.isAudioOnly }?.formatSelector,
+                            qualityLabel = chosenOption?.label ?: fallbackLabel,
+                            includeSubtitles = currentSettings.includeSubtitles,
+                            estimatedBytes = chosenOption?.estimatedBytes,
+                            status = TaskStatus.QUEUED,
+                            currentLine = strings.statusQueued
+                        )
+                        DownloadStateHolder.enqueueTask(fallbackTask)
+                        repo.savePendingTasks(DownloadStateHolder.tasks.value)
+                        DownloadService.processQueue(getApplication())
+                        _bannerMessage.value = strings.addedToQueue
+                    }
+                    onEnqueued()
+                } finally {
+                    _isExpandingPlaylist.value = false
+                }
+            }
+            return
         }
 
         val task = DownloadTask(
@@ -202,7 +329,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repo.savePendingTasks(DownloadStateHolder.tasks.value)
         DownloadService.processQueue(getApplication())
         _bannerMessage.value = strings.addedToQueue
-        return true
+        onEnqueued()
+    }
+
+    private fun enqueuePlaylistSummary(
+        summary: PlaylistSummary,
+        currentSettings: AppSettings,
+        fallbackLabel: String,
+        strings: AppStrings
+    ) {
+        val total = summary.entries.size
+        val tasksToAdd = summary.entries.mapIndexed { idx, entry ->
+            DownloadTask(
+                id = "task_${UUID.randomUUID()}",
+                url = entry.url,
+                title = entry.title,
+                thumbnailUrl = entry.thumbnailUrl,
+                mode = DownloadMode.SINGLE_VIDEO,
+                quality = currentSettings.defaultQuality,
+                qualityLabel = fallbackLabel,
+                includeSubtitles = currentSettings.includeSubtitles,
+                playlistTitle = summary.title,
+                playlistIndex = idx + 1,
+                playlistTotal = total,
+                status = TaskStatus.QUEUED,
+                currentLine = strings.statusQueued
+            )
+        }
+        DownloadStateHolder.enqueueTasks(tasksToAdd)
+        repo.savePendingTasks(DownloadStateHolder.tasks.value)
+        DownloadService.processQueue(getApplication())
+        _bannerMessage.value = "${strings.playlistAddedPrefix}: ${summary.title} ($total ${strings.videosCountLabel})"
+    }
+
+    fun pauseAllTasks() {
+        DownloadService.pauseAll(getApplication())
+    }
+
+    fun resumeRemainingTasks() {
+        val strings = stringsFor(_settings.value.language)
+        DownloadStateHolder.updateAllTasks { task ->
+            if (task.status == TaskStatus.PAUSED || task.status == TaskStatus.FAILED) {
+                task.copy(
+                    status = TaskStatus.QUEUED,
+                    errorMessage = null,
+                    currentLine = strings.statusQueued
+                )
+            } else {
+                task
+            }
+        }
+        repo.savePendingTasks(DownloadStateHolder.tasks.value)
+        DownloadService.processQueue(getApplication())
     }
 
     fun pauseTask(taskId: String) {

@@ -73,24 +73,34 @@ class SettingsRepository(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    fun saveHistory(entries: List<HistoryEntry>) {
-        val arr = JSONArray()
-        entries.take(MAX_HISTORY_ITEMS).forEach { entry ->
-            arr.put(
-                JSONObject().apply {
-                    put("id", entry.id)
-                    put("title", entry.title)
-                    put("fileName", entry.fileName)
-                    put("uriString", entry.uriString)
-                    put("mimeType", entry.mimeType)
-                    put("mode", entry.mode.name)
-                    put("timestampMillis", entry.timestampMillis)
-                    put("thumbnailUrl", entry.thumbnailUrl ?: "")
-                    put("qualityLabel", entry.qualityLabel)
-                }
-            )
+    fun prependHistory(entry: HistoryEntry) {
+        synchronized(historyLock) {
+            val current = loadHistory()
+            if (current.any { it.id == entry.id }) return
+            saveHistory(listOf(entry) + current)
         }
-        prefs.edit().putString(KEY_HISTORY, arr.toString()).apply()
+    }
+
+    fun saveHistory(entries: List<HistoryEntry>) {
+        synchronized(historyLock) {
+            val arr = JSONArray()
+            entries.take(MAX_HISTORY_ITEMS).forEach { entry ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", entry.id)
+                        put("title", entry.title)
+                        put("fileName", entry.fileName)
+                        put("uriString", entry.uriString)
+                        put("mimeType", entry.mimeType)
+                        put("mode", entry.mode.name)
+                        put("timestampMillis", entry.timestampMillis)
+                        put("thumbnailUrl", entry.thumbnailUrl ?: "")
+                        put("qualityLabel", entry.qualityLabel)
+                    }
+                )
+            }
+            prefs.edit().putString(KEY_HISTORY, arr.toString()).apply()
+        }
     }
 
     fun loadPendingTasks(): List<DownloadTask> {
@@ -124,6 +134,9 @@ class SettingsRepository(context: Context) {
                             qualityLabel = o.optString("qualityLabel", ""),
                             includeSubtitles = o.optBoolean("includeSubtitles", false),
                             estimatedBytes = est,
+                            playlistTitle = o.optString("playlistTitle").takeIf { it.isNotBlank() },
+                            playlistIndex = o.optInt("playlistIndex", 0),
+                            playlistTotal = o.optInt("playlistTotal", 0),
                             status = restoredStatus,
                             progress = o.optDouble("progress", 0.0).toFloat(),
                             speedText = "",
@@ -132,6 +145,8 @@ class SettingsRepository(context: Context) {
                             currentLine = o.optString("currentLine", ""),
                             errorMessage = o.optString("errorMessage").takeIf { it.isNotBlank() },
                             savedFileName = o.optString("savedFileName").takeIf { it.isNotBlank() },
+                            savedUriString = o.optString("savedUriString").takeIf { it.isNotBlank() },
+                            savedMimeType = o.optString("savedMimeType").takeIf { it.isNotBlank() },
                             createdAt = o.optLong("createdAt", System.currentTimeMillis())
                         )
                     )
@@ -155,12 +170,17 @@ class SettingsRepository(context: Context) {
                     put("qualityLabel", task.qualityLabel)
                     put("includeSubtitles", task.includeSubtitles)
                     put("estimatedBytes", task.estimatedBytes ?: -1L)
+                    put("playlistTitle", task.playlistTitle ?: "")
+                    put("playlistIndex", task.playlistIndex)
+                    put("playlistTotal", task.playlistTotal)
                     put("status", task.status.name)
                     put("progress", task.progress.toDouble())
                     put("sizeText", task.sizeText)
                     put("currentLine", task.currentLine)
                     put("errorMessage", task.errorMessage ?: "")
                     put("savedFileName", task.savedFileName ?: "")
+                    put("savedUriString", task.savedUriString ?: "")
+                    put("savedMimeType", task.savedMimeType ?: "")
                     put("createdAt", task.createdAt)
                 }
             )
@@ -177,7 +197,8 @@ class SettingsRepository(context: Context) {
         private const val KEY_DARK_THEME = "dark_theme"
         private const val KEY_HISTORY = "download_history"
         private const val KEY_TASKS = "download_queue_tasks"
-        private const val MAX_HISTORY_ITEMS = 50
-        private const val MAX_QUEUE_ITEMS = 40
+        private const val MAX_HISTORY_ITEMS = 200
+        private const val MAX_QUEUE_ITEMS = 200
+        private val historyLock = Any()
     }
 }

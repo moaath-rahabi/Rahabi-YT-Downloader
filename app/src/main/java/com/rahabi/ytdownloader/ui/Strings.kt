@@ -13,6 +13,7 @@ data class AppStrings(
     val paste: String,
     val fetchInfo: String,
     val fetchingInfo: String,
+    val loadingSizes: String,
     val clear: String,
     val previewQualityTitle: String,
     val sizeUnknown: String,
@@ -58,7 +59,19 @@ data class AppStrings(
     val historyEmptyDesc: String,
     val openFile: String,
     val shareFile: String,
-    val deleteItem: String
+    val deleteItem: String,
+    val playlistBadge: String,
+    val videosCountLabel: String,
+    val loadingPlaylist: String,
+    val playlistAddedPrefix: String,
+    val queueFilterAll: String,
+    val queueFilterRemaining: String,
+    val queueFilterCompleted: String,
+    val queueSummaryDone: String,
+    val queueSummaryRemaining: String,
+    val queueSummaryFailed: String,
+    val pauseAll: String,
+    val resumeRemaining: String
 )
 
 val EnglishStrings = AppStrings(
@@ -72,6 +85,7 @@ val EnglishStrings = AppStrings(
     paste = "Paste",
     fetchInfo = "Fetch Info",
     fetchingInfo = "Fetching video info & sizes...",
+    loadingSizes = "Loading resolutions & sizes...",
     clear = "Clear",
     previewQualityTitle = "Select Quality (Estimated Size)",
     sizeUnknown = "Size ~auto",
@@ -117,7 +131,19 @@ val EnglishStrings = AppStrings(
     historyEmptyDesc = "Finished videos and MP3 tracks saved to Downloads/RahabiYT will appear here.",
     openFile = "Open",
     shareFile = "Share",
-    deleteItem = "Remove"
+    deleteItem = "Remove",
+    playlistBadge = "Playlist",
+    videosCountLabel = "videos",
+    loadingPlaylist = "Loading playlist videos...",
+    playlistAddedPrefix = "Added playlist",
+    queueFilterAll = "All",
+    queueFilterRemaining = "Remaining",
+    queueFilterCompleted = "Completed",
+    queueSummaryDone = "Done",
+    queueSummaryRemaining = "Remaining",
+    queueSummaryFailed = "Failed",
+    pauseAll = "Pause All",
+    resumeRemaining = "Resume Remaining"
 )
 
 val ArabicStrings = AppStrings(
@@ -131,6 +157,7 @@ val ArabicStrings = AppStrings(
     paste = "لصق",
     fetchInfo = "جلب التفاصيل",
     fetchingInfo = "جاري جلب تفاصيل الفيديو والأحجام...",
+    loadingSizes = "جاري حساب الدقات والأحجام...",
     clear = "مسح",
     previewQualityTitle = "اختر الدقة (مع الحجم التقريبي)",
     sizeUnknown = "حجم تلقائي",
@@ -176,7 +203,19 @@ val ArabicStrings = AppStrings(
     historyEmptyDesc = "الفيديوهات والملفات الصوتية المحفوظة في Downloads/RahabiYT ستظهر هنا.",
     openFile = "فتح",
     shareFile = "مشاركة",
-    deleteItem = "إزالة"
+    deleteItem = "إزالة",
+    playlistBadge = "قائمة تشغيل",
+    videosCountLabel = "فيديو",
+    loadingPlaylist = "جاري جلب فيديوهات القائمة...",
+    playlistAddedPrefix = "تمت إضافة القائمة",
+    queueFilterAll = "الكل",
+    queueFilterRemaining = "المتبقي",
+    queueFilterCompleted = "المكتمل",
+    queueSummaryDone = "تم",
+    queueSummaryRemaining = "متبقي",
+    queueSummaryFailed = "فشل",
+    pauseAll = "إيقاف الكل",
+    resumeRemaining = "استئناف المتبقي"
 )
 
 fun stringsFor(language: AppLanguage): AppStrings =

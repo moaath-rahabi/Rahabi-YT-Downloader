@@ -9,18 +9,25 @@ import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import com.rahabi.ytdownloader.model.DownloadMode
 import com.rahabi.ytdownloader.model.DownloadTask
+import com.rahabi.ytdownloader.model.PlaylistEntryItem
+import com.rahabi.ytdownloader.model.PlaylistSummary
 import com.rahabi.ytdownloader.model.QualityOption
 import com.rahabi.ytdownloader.model.QualityPreset
 import com.rahabi.ytdownloader.model.VideoPreview
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
+import java.net.URLEncoder
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -39,8 +46,80 @@ object YtDlpEngine {
     private val urlRegex = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
     private val sizeRegex = Regex("""of\s+([~0-9.]+\s*[KMG]i?B)""", RegexOption.IGNORE_CASE)
     private val speedRegex = Regex("""at\s+([0-9.]+\s*[KMG]i?B/s)""", RegexOption.IGNORE_CASE)
+    private val playlistItemRegex = Regex("""Downloading item (\d+) of (\d+)""", RegexOption.IGNORE_CASE)
+    private val intermediateFormatRegex = Regex("""\.f\d+\.[a-z0-9]+$""", RegexOption.IGNORE_CASE)
+    private val publishableMediaExts = setOf("mp4", "mkv", "webm", "mp3", "m4a", "opus", "ogg", "mov", "flv")
+
+    private const val MAX_PREVIEW_CACHE_SIZE = 20
+    private val previewCache = object : LinkedHashMap<String, VideoPreview>(24, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, VideoPreview>?): Boolean =
+            size > MAX_PREVIEW_CACHE_SIZE
+    }
+
+    private const val MAX_PLAYLIST_CACHE_SIZE = 10
+    private val playlistCache = object : LinkedHashMap<String, PlaylistSummary>(12, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PlaylistSummary>?): Boolean =
+            size > MAX_PLAYLIST_CACHE_SIZE
+    }
 
     private val standardHeights = listOf(2160, 1440, 1080, 720, 480, 360, 240)
+
+    fun getCachedPreview(rawUrl: String): VideoPreview? = synchronized(previewCache) {
+        previewCache[rawUrl.trim()]
+    }
+
+    fun cachePreview(rawUrl: String, preview: VideoPreview) {
+        synchronized(previewCache) {
+            previewCache[rawUrl.trim()] = preview
+        }
+    }
+
+    fun clearPreviewCache() {
+        synchronized(previewCache) {
+            previewCache.clear()
+        }
+    }
+
+    fun getCachedPlaylist(rawUrl: String): PlaylistSummary? = synchronized(playlistCache) {
+        playlistCache[rawUrl.trim()]
+    }
+
+    fun cachePlaylist(rawUrl: String, summary: PlaylistSummary) {
+        synchronized(playlistCache) {
+            playlistCache[rawUrl.trim()] = summary
+        }
+    }
+
+    fun clearPlaylistCache() {
+        synchronized(playlistCache) {
+            playlistCache.clear()
+        }
+    }
+
+    fun isYouTubeUrl(rawUrl: String): Boolean {
+        val host = runCatching { URI(rawUrl.trim()).host?.lowercase(Locale.US) }.getOrNull() ?: return false
+        return host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com")
+    }
+
+    fun isPurePlaylistUrl(rawUrl: String): Boolean {
+        if (!isYouTubeUrl(rawUrl)) return false
+        val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return false
+        val path = uri.path.orEmpty().lowercase(Locale.US)
+        val query = uri.rawQuery.orEmpty().lowercase(Locale.US)
+        return path.contains("/playlist") && query.contains("list=")
+    }
+
+    fun hasPlaylistParam(rawUrl: String): Boolean {
+        val query = runCatching { URI(rawUrl.trim()).rawQuery.orEmpty().lowercase(Locale.US) }.getOrNull() ?: return false
+        return query.contains("list=")
+    }
+
+    fun parsePlaylistItemProgress(line: String): Pair<Int, Int>? {
+        val match = playlistItemRegex.find(line) ?: return null
+        val current = match.groupValues.getOrNull(1)?.toIntOrNull() ?: return null
+        val total = match.groupValues.getOrNull(2)?.toIntOrNull() ?: return null
+        return current to total
+    }
 
     suspend fun ensureInitialized(context: Context) {
         if (initialized.get()) return
@@ -213,21 +292,183 @@ object YtDlpEngine {
         )
     }
 
-    suspend fun fetchVideoMetadata(context: Context, rawUrl: String): VideoPreview = withContext(Dispatchers.IO) {
-        ensureInitialized(context)
+    fun parseOEmbedJson(jsonStr: String, sourceUrl: String): VideoPreview {
+        val root = JSONObject(jsonStr)
+        val title = root.optString("title").ifBlank { "Untitled Video" }
+        val uploader = root.optString("author_name")
+        val thumbnail = root.optString("thumbnail_url").takeIf { it.isNotBlank() }
+        return VideoPreview(
+            url = sourceUrl,
+            title = title,
+            uploader = uploader,
+            durationSeconds = 0L,
+            thumbnailUrl = thumbnail,
+            options = emptyList()
+        )
+    }
+
+    fun buildMetadataRequestArgs(isYouTube: Boolean): List<Pair<String, String?>> {
+        val args = mutableListOf<Pair<String, String?>>(
+            "--dump-single-json" to null,
+            "--no-playlist" to null,
+            "--no-warnings" to null,
+            "--skip-download" to null,
+            "--no-write-subs" to null,
+            "--socket-timeout" to "15"
+        )
+        if (isYouTube) {
+            args += "--extractor-args" to "youtube:player_client=android_vr,android,web"
+        }
+        return args
+    }
+
+    suspend fun fetchQuickOEmbedPreview(rawUrl: String): VideoPreview? = withContext(Dispatchers.IO) {
+        if (!isYouTubeUrl(rawUrl)) return@withContext null
+        runCatching {
+            val encoded = URLEncoder.encode(rawUrl.trim(), "UTF-8")
+            val endpoint = URL("https://www.youtube.com/oembed?url=$encoded&format=json")
+            val conn = (endpoint.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 3000
+                readTimeout = 3000
+                requestMethod = "GET"
+                setRequestProperty("Accept", "application/json")
+            }
+            try {
+                if (conn.responseCode in 200..299) {
+                    val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    parseOEmbedJson(body, rawUrl)
+                } else {
+                    null
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
+    }
+
+    private fun executeMetadataRequest(rawUrl: String, isYouTube: Boolean): VideoPreview {
         val processId = "meta_${UUID.randomUUID()}"
         val request = YoutubeDLRequest(rawUrl).apply {
-            addOption("--dump-single-json")
-            addOption("--no-playlist")
-            addOption("--no-warnings")
-            addOption("--skip-download")
+            buildMetadataRequestArgs(isYouTube).forEach { (flag, value) ->
+                if (value == null) addOption(flag) else addOption(flag, value)
+            }
         }
-        val response = YoutubeDL.getInstance().execute(request, processId, null)
+        val response = try {
+            YoutubeDL.getInstance().execute(request, processId, null)
+        } catch (ce: CancellationException) {
+            cancel(processId)
+            throw ce
+        }
         val jsonLine = response.out.lineSequence()
             .map { it.trim() }
             .firstOrNull { it.startsWith("{") }
             ?: throw IllegalStateException("Could not parse video details")
-        parseVideoMetadataJson(jsonLine, rawUrl)
+        return parseVideoMetadataJson(jsonLine, rawUrl)
+    }
+
+    suspend fun fetchVideoMetadata(context: Context, rawUrl: String): VideoPreview = withContext(Dispatchers.IO) {
+        getCachedPreview(rawUrl)?.let { return@withContext it }
+        ensureInitialized(context)
+        val youtube = isYouTubeUrl(rawUrl)
+        val result = try {
+            executeMetadataRequest(rawUrl, isYouTube = youtube)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            if (youtube) {
+                executeMetadataRequest(rawUrl, isYouTube = false)
+            } else {
+                throw t
+            }
+        }
+        cachePreview(rawUrl, result)
+        result
+    }
+
+    fun parsePlaylistJson(jsonStr: String, sourceUrl: String): PlaylistSummary {
+        val root = JSONObject(jsonStr)
+        val title = root.optString("title").ifBlank { "YouTube Playlist" }
+        val entriesJson = root.optJSONArray("entries")
+        val items = mutableListOf<PlaylistEntryItem>()
+
+        if (entriesJson != null) {
+            for (i in 0 until entriesJson.length()) {
+                val entry = entriesJson.optJSONObject(i) ?: continue
+                val rawTitle = entry.optString("title").trim()
+                if (rawTitle.equals("[Deleted video]", ignoreCase = true) ||
+                    rawTitle.equals("[Private video]", ignoreCase = true)
+                ) {
+                    continue
+                }
+                val id = entry.optString("id").trim()
+                val rawEntryUrl = entry.optString("url").trim()
+                val entryUrl = when {
+                    rawEntryUrl.startsWith("http", ignoreCase = true) -> rawEntryUrl
+                    id.isNotBlank() -> "https://www.youtube.com/watch?v=$id"
+                    else -> continue
+                }
+
+                var thumb = entry.optString("thumbnail").takeIf { it.isNotBlank() }
+                if (thumb == null) {
+                    val thumbs = entry.optJSONArray("thumbnails")
+                    if (thumbs != null) {
+                        for (tIdx in thumbs.length() - 1 downTo 0) {
+                            val tUrl = thumbs.optJSONObject(tIdx)?.optString("url")?.takeIf { it.isNotBlank() }
+                            if (tUrl != null) {
+                                thumb = tUrl
+                                break
+                            }
+                        }
+                    }
+                }
+                if (thumb == null && id.length == 11) {
+                    thumb = "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+                }
+
+                items += PlaylistEntryItem(
+                    id = id.ifBlank { entryUrl },
+                    url = entryUrl,
+                    title = rawTitle.ifBlank { "Video ${items.size + 1}" },
+                    thumbnailUrl = thumb
+                )
+            }
+        }
+
+        return PlaylistSummary(title = title, entries = items)
+    }
+
+    fun buildPlaylistFlatRequestArgs(): List<Pair<String, String?>> = listOf(
+        "--flat-playlist" to null,
+        "--dump-single-json" to null,
+        "--no-warnings" to null,
+        "--skip-download" to null,
+        "--socket-timeout" to "15"
+    )
+
+    suspend fun fetchPlaylistEntries(context: Context, rawUrl: String): PlaylistSummary = withContext(Dispatchers.IO) {
+        getCachedPlaylist(rawUrl)?.let { return@withContext it }
+        ensureInitialized(context)
+        val processId = "pl_${UUID.randomUUID()}"
+        val request = YoutubeDLRequest(rawUrl).apply {
+            buildPlaylistFlatRequestArgs().forEach { (flag, value) ->
+                if (value == null) addOption(flag) else addOption(flag, value)
+            }
+        }
+        val response = try {
+            YoutubeDL.getInstance().execute(request, processId, null)
+        } catch (ce: CancellationException) {
+            cancel(processId)
+            throw ce
+        }
+        val jsonLine = response.out.lineSequence()
+            .map { it.trim() }
+            .firstOrNull { it.startsWith("{") }
+            ?: throw IllegalStateException("Could not parse playlist details")
+        val parsed = parsePlaylistJson(jsonLine, rawUrl)
+        if (parsed.entries.isNotEmpty()) {
+            cachePlaylist(rawUrl, parsed)
+        }
+        parsed
     }
 
     fun buildRequestArgs(
@@ -235,7 +476,8 @@ object YtDlpEngine {
         mode: DownloadMode,
         quality: QualityPreset,
         includeSubtitles: Boolean,
-        customFormatSelector: String? = null
+        customFormatSelector: String? = null,
+        archiveFilePath: String? = null
     ): List<Pair<String, String?>> {
         val args = mutableListOf<Pair<String, String?>>(
             "--no-mtime" to null,
@@ -259,6 +501,10 @@ object YtDlpEngine {
             args += "--no-playlist" to null
         } else {
             args += "--yes-playlist" to null
+            args += "--ignore-errors" to null
+            if (!archiveFilePath.isNullOrBlank()) {
+                args += "--download-archive" to archiveFilePath
+            }
         }
 
         if (!customFormatSelector.isNullOrBlank()) {
@@ -298,15 +544,54 @@ object YtDlpEngine {
         }
     }
 
+    private fun publishFinishedStagingFiles(
+        stagingDir: File,
+        context: Context,
+        publishedNames: MutableSet<String>,
+        savedList: MutableList<SavedMediaResult>,
+        onFileSaved: ((SavedMediaResult) -> Unit)?
+    ) {
+        val readyFiles = stagingDir.listFiles()
+            ?.filter { file ->
+                val name = file.name
+                file.isFile &&
+                    !name.endsWith(".part") &&
+                    !name.endsWith(".ytdl") &&
+                    !name.endsWith(".temp") &&
+                    !intermediateFormatRegex.containsMatchIn(name) &&
+                    file.extension.lowercase(Locale.US) in publishableMediaExts &&
+                    synchronized(publishedNames) { name !in publishedNames }
+            }
+            ?.sortedBy { it.lastModified() }
+            .orEmpty()
+
+        for (file in readyFiles) {
+            val alreadyPublished = synchronized(publishedNames) { !publishedNames.add(file.name) }
+            if (alreadyPublished) continue
+            val result = publishToPublicDownloads(context, file)
+            synchronized(savedList) {
+                savedList += result
+            }
+            onFileSaved?.invoke(result)
+            runCatching { file.delete() }
+        }
+    }
+
     suspend fun downloadTask(
         context: Context,
         task: DownloadTask,
+        onFileSaved: ((SavedMediaResult) -> Unit)? = null,
         onProgress: (progress: Float, etaSeconds: Long, line: String) -> Unit
     ): List<SavedMediaResult> = withContext(Dispatchers.IO) {
         ensureInitialized(context)
 
         val stagingDir = taskStagingDir(context, task.id).apply { mkdirs() }
         val outputTemplate = "${stagingDir.absolutePath}/%(title).120B.%(ext)s"
+        val archivePath = if (task.mode == DownloadMode.PLAYLIST) {
+            File(stagingDir, "downloaded_archive.txt").absolutePath
+        } else {
+            null
+        }
 
         val request = YoutubeDLRequest(task.url)
         buildRequestArgs(
@@ -314,28 +599,40 @@ object YtDlpEngine {
             mode = task.mode,
             quality = task.quality,
             includeSubtitles = task.includeSubtitles,
-            customFormatSelector = task.customFormatSelector
+            customFormatSelector = task.customFormatSelector,
+            archiveFilePath = archivePath
         ).forEach { (flag, value) ->
             if (value == null) request.addOption(flag) else request.addOption(flag, value)
         }
 
-        YoutubeDL.getInstance().execute(request, task.id) { progress, etaInSeconds, line ->
-            onProgress(progress, etaInSeconds, line ?: "")
+        val publishedNames = HashSet<String>()
+        val savedList = mutableListOf<SavedMediaResult>()
+        var executeSucceeded = false
+
+        try {
+            YoutubeDL.getInstance().execute(request, task.id) { progress, etaInSeconds, line ->
+                val safeLine = line ?: ""
+                if (task.mode == DownloadMode.PLAYLIST &&
+                    parsePlaylistItemProgress(safeLine)?.first?.let { it > 1 } == true
+                ) {
+                    runCatching {
+                        publishFinishedStagingFiles(stagingDir, context, publishedNames, savedList, onFileSaved)
+                    }
+                }
+                onProgress(progress, etaInSeconds, safeLine)
+            }
+            executeSucceeded = true
+        } finally {
+            runCatching {
+                publishFinishedStagingFiles(stagingDir, context, publishedNames, savedList, onFileSaved)
+            }
         }
 
-        val files = stagingDir.listFiles()
-            ?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") && !it.name.endsWith(".temp") }
-            ?.sortedBy { it.lastModified() }
-            .orEmpty()
-
-        val saved = files.map { file ->
-            publishToPublicDownloads(context, file)
-        }
-        // Only remove staging directory once files are safely published; paused/failed tasks keep .part files.
-        if (saved.isNotEmpty()) {
+        // Only remove staging directory once download finished cleanly; paused/failed tasks keep .part & archive files.
+        if (executeSucceeded && savedList.isNotEmpty()) {
             stagingDir.deleteRecursively()
         }
-        saved
+        synchronized(savedList) { savedList.toList() }
     }
 
     fun cancel(processId: String) {

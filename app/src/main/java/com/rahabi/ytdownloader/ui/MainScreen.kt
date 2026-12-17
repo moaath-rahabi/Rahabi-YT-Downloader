@@ -126,6 +126,8 @@ fun MainScreen(viewModel: MainViewModel) {
     val preview by viewModel.preview.collectAsStateWithLifecycle()
     val selectedOptionId by viewModel.selectedOptionId.collectAsStateWithLifecycle()
     val isLoadingPreview by viewModel.isLoadingPreview.collectAsStateWithLifecycle()
+    val isLoadingSizes by viewModel.isLoadingSizes.collectAsStateWithLifecycle()
+    val isExpandingPlaylist by viewModel.isExpandingPlaylist.collectAsStateWithLifecycle()
     val previewError by viewModel.previewError.collectAsStateWithLifecycle()
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
     val logs by viewModel.logs.collectAsStateWithLifecycle()
@@ -299,6 +301,8 @@ fun MainScreen(viewModel: MainViewModel) {
                         preview = preview,
                         selectedOptionId = selectedOptionId,
                         isLoadingPreview = isLoadingPreview,
+                        isLoadingSizes = isLoadingSizes,
+                        isExpandingPlaylist = isExpandingPlaylist,
                         previewError = previewError,
                         onUrlChange = viewModel::onUrlChange,
                         onPasteAndFetch = { pasted ->
@@ -310,7 +314,7 @@ fun MainScreen(viewModel: MainViewModel) {
                         onQualityChange = viewModel::setQuality,
                         onSubtitlesChange = viewModel::setIncludeSubtitles,
                         onEnqueue = {
-                            if (viewModel.enqueueDownload()) {
+                            viewModel.enqueueDownload {
                                 selectedTab = 1
                             }
                         }
@@ -323,6 +327,8 @@ fun MainScreen(viewModel: MainViewModel) {
                         onPause = viewModel::pauseTask,
                         onResume = viewModel::resumeTask,
                         onCancel = viewModel::cancelTask,
+                        onPauseAll = viewModel::pauseAllTasks,
+                        onResumeRemaining = viewModel::resumeRemainingTasks,
                         onClearCompleted = viewModel::clearCompletedTasks,
                         onClearLogs = viewModel::clearLogs
                     )
@@ -348,6 +354,8 @@ private fun DownloadTabContent(
     preview: VideoPreview?,
     selectedOptionId: String?,
     isLoadingPreview: Boolean,
+    isLoadingSizes: Boolean,
+    isExpandingPlaylist: Boolean,
     previewError: String?,
     onUrlChange: (String) -> Unit,
     onPasteAndFetch: (String) -> Unit,
@@ -411,9 +419,9 @@ private fun DownloadTabContent(
 
                     Button(
                         onClick = onFetchPreview,
-                        enabled = !isLoadingPreview
+                        enabled = !isLoadingPreview && !isLoadingSizes
                     ) {
-                        if (isLoadingPreview) {
+                        if (isLoadingPreview || isLoadingSizes) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
@@ -430,7 +438,7 @@ private fun DownloadTabContent(
         }
 
         // Loading Preview Indicator
-        AnimatedVisibility(visible = isLoadingPreview) {
+        AnimatedVisibility(visible = isLoadingPreview && preview == null) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 shape = RoundedCornerShape(16.dp)
@@ -449,7 +457,7 @@ private fun DownloadTabContent(
         }
 
         // Preview Error
-        AnimatedVisibility(visible = previewError != null && !isLoadingPreview) {
+        AnimatedVisibility(visible = previewError != null && !isLoadingPreview && !isLoadingSizes) {
             previewError?.let { err ->
                 Text(
                     text = err,
@@ -521,23 +529,65 @@ private fun DownloadTabContent(
                             )
                         }
 
-                        Text(
-                            text = strings.previewQualityTitle,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold
-                        )
+                        if (info.playlistItemCount > 0) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    Text(
+                                        text = "${strings.playlistBadge} · ${info.playlistItemCount} ${strings.videosCountLabel}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                        } else if (info.options.isNotEmpty()) {
+                            Text(
+                                text = strings.previewQualityTitle,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
 
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            info.options.forEach { option ->
-                                val sizeStr = YtDlpEngine.formatBytes(option.estimatedBytes)
-                                    .ifEmpty { strings.sizeUnknown }
-                                FilterChip(
-                                    selected = option.id == selectedOptionId,
-                                    onClick = { onSelectOption(option) },
-                                    label = { Text("${option.label} · $sizeStr") }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                info.options.forEach { option ->
+                                    val sizeStr = YtDlpEngine.formatBytes(option.estimatedBytes)
+                                        .ifEmpty { strings.sizeUnknown }
+                                    FilterChip(
+                                        selected = option.id == selectedOptionId,
+                                        onClick = { onSelectOption(option) },
+                                        label = { Text("${option.label} · $sizeStr") }
+                                    )
+                                }
+                            }
+                        } else if (isLoadingSizes) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(top = 2.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Text(
+                                    text = strings.loadingSizes,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -582,7 +632,7 @@ private fun DownloadTabContent(
 
                 AnimatedVisibility(visible = settings.defaultMode != DownloadMode.AUDIO_MP3) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (preview == null) {
+                        if (preview == null || preview.options.isEmpty()) {
                             Text(strings.qualityTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -628,18 +678,30 @@ private fun DownloadTabContent(
         // Start / Add to Queue CTA
         Button(
             onClick = onEnqueue,
+            enabled = !isExpandingPlaylist,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(52.dp),
             shape = RoundedCornerShape(14.dp)
         ) {
-            Icon(Icons.Default.Download, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text(strings.addToQueue, fontWeight = FontWeight.Bold)
+            if (isExpandingPlaylist) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onPrimary
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(strings.loadingPlaylist, fontWeight = FontWeight.Bold)
+            } else {
+                Icon(Icons.Default.Download, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(strings.addToQueue, fontWeight = FontWeight.Bold)
+            }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun QueueTabContent(
     strings: AppStrings,
@@ -648,11 +710,34 @@ private fun QueueTabContent(
     onPause: (String) -> Unit,
     onResume: (String) -> Unit,
     onCancel: (String) -> Unit,
+    onPauseAll: () -> Unit,
+    onResumeRemaining: () -> Unit,
     onClearCompleted: () -> Unit,
     onClearLogs: () -> Unit
 ) {
     val context = LocalContext.current
     var logsExpanded by remember { mutableStateOf(false) }
+    var filterTab by remember { mutableIntStateOf(0) }
+
+    val totalCount = tasks.size
+    val completedCount = tasks.count { it.status == TaskStatus.COMPLETED }
+    val failedCount = tasks.count { it.status == TaskStatus.FAILED }
+    val remainingCount = tasks.count { it.status != TaskStatus.COMPLETED && it.status != TaskStatus.CANCELLED }
+    val hasRunningOrQueued = tasks.any { it.isRunning || it.status == TaskStatus.QUEUED }
+    val hasPausedOrFailed = tasks.any { it.status == TaskStatus.PAUSED || it.status == TaskStatus.FAILED }
+
+    val orderedTasks = remember(tasks, filterTab) {
+        val base = when (filterTab) {
+            1 -> tasks.filter { it.status != TaskStatus.COMPLETED && it.status != TaskStatus.CANCELLED }
+            2 -> tasks.filter { it.status == TaskStatus.COMPLETED }
+            else -> tasks
+        }
+        val active = base.filter { it.isRunning }
+        val queued = base.filter { it.status == TaskStatus.QUEUED }
+        val pausedOrFailed = base.filter { it.status == TaskStatus.PAUSED || it.status == TaskStatus.FAILED }
+        val done = base.filter { it.status == TaskStatus.COMPLETED || it.status == TaskStatus.CANCELLED }.reversed()
+        active + queued + pausedOrFailed + done
+    }
 
     Column(
         modifier = Modifier
@@ -660,18 +745,79 @@ private fun QueueTabContent(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (tasks.any { it.status == TaskStatus.COMPLETED || it.status == TaskStatus.CANCELLED }) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
+        if (tasks.isNotEmpty()) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(16.dp)
             ) {
-                TextButton(onClick = onClearCompleted) {
-                    Text(strings.clearFinished)
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val summaryText = buildList {
+                        add("${strings.queueSummaryDone}: $completedCount / $totalCount")
+                        add("${strings.queueSummaryRemaining}: $remainingCount")
+                        if (failedCount > 0) add("${strings.queueSummaryFailed}: $failedCount")
+                    }.joinToString(" · ")
+                    Text(
+                        text = summaryText,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    LinearProgressIndicator(
+                        progress = { if (totalCount > 0) (completedCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f) else 0f },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(7.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (hasRunningOrQueued) {
+                            OutlinedButton(onClick = onPauseAll) {
+                                Icon(Icons.Default.Pause, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(strings.pauseAll)
+                            }
+                        }
+                        if (hasPausedOrFailed) {
+                            Button(onClick = onResumeRemaining) {
+                                Icon(Icons.Default.PlayArrow, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(strings.resumeRemaining)
+                            }
+                        }
+                        if (completedCount > 0) {
+                            TextButton(onClick = onClearCompleted) {
+                                Text(strings.clearFinished)
+                            }
+                        }
+                    }
                 }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = filterTab == 0,
+                    onClick = { filterTab = 0 },
+                    label = { Text("${strings.queueFilterAll} ($totalCount)") }
+                )
+                FilterChip(
+                    selected = filterTab == 1,
+                    onClick = { filterTab = 1 },
+                    label = { Text("${strings.queueFilterRemaining} ($remainingCount)") }
+                )
+                FilterChip(
+                    selected = filterTab == 2,
+                    onClick = { filterTab = 2 },
+                    label = { Text("${strings.queueFilterCompleted} ($completedCount)") }
+                )
             }
         }
 
-        if (tasks.isEmpty()) {
+        if (orderedTasks.isEmpty()) {
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -697,7 +843,7 @@ private fun QueueTabContent(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(tasks, key = { it.id }) { task ->
+                items(orderedTasks, key = { it.id }) { task ->
                     QueueTaskCard(
                         strings = strings,
                         task = task,
@@ -777,6 +923,7 @@ private fun QueueTaskCard(
     onResume: () -> Unit,
     onCancel: () -> Unit
 ) {
+    val context = LocalContext.current
     val statusText = when (task.status) {
         TaskStatus.QUEUED -> strings.statusQueued
         TaskStatus.PREPARING -> strings.statusPreparing
@@ -822,7 +969,11 @@ private fun QueueTaskCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     val estStr = YtDlpEngine.formatBytes(task.estimatedBytes)
+                    val playlistPos = if (task.playlistTotal > 0 && task.playlistIndex > 0) {
+                        "${task.playlistIndex}/${task.playlistTotal}"
+                    } else null
                     val meta = listOfNotNull(
+                        playlistPos,
                         task.qualityLabel.takeIf { it.isNotBlank() },
                         estStr.takeIf { it.isNotBlank() },
                         statusText
@@ -836,6 +987,15 @@ private fun QueueTaskCard(
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         }
                     )
+                    if (!task.playlistTitle.isNullOrBlank()) {
+                        Text(
+                            text = task.playlistTitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
@@ -917,7 +1077,36 @@ private fun QueueTaskCard(
                     }
                 }
 
-                if (task.status != TaskStatus.COMPLETED) {
+                if (task.status == TaskStatus.COMPLETED && !task.savedUriString.isNullOrBlank()) {
+                    val mime = task.savedMimeType ?: "video/mp4"
+                    OutlinedButton(
+                        onClick = {
+                            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(Uri.parse(task.savedUriString), mime)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            runCatching { context.startActivity(viewIntent) }
+                        }
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.openFile)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = mime
+                                putExtra(Intent.EXTRA_STREAM, Uri.parse(task.savedUriString))
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            runCatching { context.startActivity(Intent.createChooser(shareIntent, task.title)) }
+                        }
+                    ) {
+                        Icon(Icons.Default.Share, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.shareFile)
+                    }
+                } else if (task.status != TaskStatus.COMPLETED) {
                     TextButton(onClick = onCancel) {
                         Icon(Icons.Default.Close, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
