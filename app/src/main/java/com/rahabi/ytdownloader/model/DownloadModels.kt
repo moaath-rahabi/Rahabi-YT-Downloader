@@ -7,9 +7,16 @@ enum class DownloadMode {
 }
 
 enum class QualityPreset {
+    ULTRA_4K,
     COMPATIBLE_1080,
     BEST,
     DATA_SAVER_720
+}
+
+enum class AudioBitrate(val kbps: Int, val ytDlpArg: String, val label: String) {
+    KBPS_320(320, "320K", "320kbps"),
+    KBPS_192(192, "192K", "192kbps"),
+    KBPS_128(128, "128K", "128kbps")
 }
 
 enum class AppLanguage {
@@ -69,6 +76,8 @@ data class DownloadTask(
     val quality: QualityPreset,
     val customFormatSelector: String? = null,
     val qualityLabel: String = "",
+    val audioBitrate: AudioBitrate = AudioBitrate.KBPS_320,
+    val durationSeconds: Long = 0L,
     val includeSubtitles: Boolean = false,
     val estimatedBytes: Long? = null,
     val playlistTitle: String? = null,
@@ -95,6 +104,7 @@ data class DownloadTask(
 data class AppSettings(
     val defaultMode: DownloadMode = DownloadMode.SINGLE_VIDEO,
     val defaultQuality: QualityPreset = QualityPreset.COMPATIBLE_1080,
+    val audioBitrate: AudioBitrate = AudioBitrate.KBPS_320,
     val includeSubtitles: Boolean = false,
     val language: AppLanguage = AppLanguage.AR,
     val darkTheme: Boolean = true
@@ -109,5 +119,7 @@ data class HistoryEntry(
     val mode: DownloadMode,
     val timestampMillis: Long,
     val thumbnailUrl: String? = null,
-    val qualityLabel: String = ""
+    val qualityLabel: String = "",
+    val fileSizeBytes: Long = 0L,
+    val durationSeconds: Long = 0L
 )

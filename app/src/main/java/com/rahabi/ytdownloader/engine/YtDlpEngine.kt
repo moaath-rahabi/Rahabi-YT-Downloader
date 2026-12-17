@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
+import com.rahabi.ytdownloader.model.AudioBitrate
 import com.rahabi.ytdownloader.model.DownloadMode
 import com.rahabi.ytdownloader.model.DownloadTask
 import com.rahabi.ytdownloader.model.PlaylistEntryItem
@@ -36,7 +37,8 @@ data class SavedMediaResult(
     val fileName: String,
     val title: String,
     val uri: Uri,
-    val mimeType: String
+    val mimeType: String,
+    val fileSizeBytes: Long = 0L
 )
 
 object YtDlpEngine {
@@ -477,7 +479,8 @@ object YtDlpEngine {
         quality: QualityPreset,
         includeSubtitles: Boolean,
         customFormatSelector: String? = null,
-        archiveFilePath: String? = null
+        archiveFilePath: String? = null,
+        audioBitrate: AudioBitrate = AudioBitrate.KBPS_320
     ): List<Pair<String, String?>> {
         val args = mutableListOf<Pair<String, String?>>(
             "--no-mtime" to null,
@@ -491,7 +494,7 @@ object YtDlpEngine {
             args += "--no-playlist" to null
             args += "-x" to null
             args += "--audio-format" to "mp3"
-            args += "--audio-quality" to "0"
+            args += "--audio-quality" to audioBitrate.ytDlpArg
             args += "--embed-thumbnail" to null
             args += "--add-metadata" to null
             return args
@@ -512,6 +515,10 @@ object YtDlpEngine {
             args += "--merge-output-format" to "mp4"
         } else {
             when (quality) {
+                QualityPreset.ULTRA_4K -> {
+                    args += "-f" to "bestvideo[height<=2160][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=2160]+bestaudio/best[height<=2160]"
+                    args += "--merge-output-format" to "mp4"
+                }
                 QualityPreset.COMPATIBLE_1080 -> {
                     args += "-f" to "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best"
                 }
@@ -600,7 +607,8 @@ object YtDlpEngine {
             quality = task.quality,
             includeSubtitles = task.includeSubtitles,
             customFormatSelector = task.customFormatSelector,
-            archiveFilePath = archivePath
+            archiveFilePath = archivePath,
+            audioBitrate = task.audioBitrate
         ).forEach { (flag, value) ->
             if (value == null) request.addOption(flag) else request.addOption(flag, value)
         }
@@ -658,6 +666,7 @@ object YtDlpEngine {
 
         val cleanName = sourceFile.name
         val title = sourceFile.nameWithoutExtension
+        val fileSize = sourceFile.length().coerceAtLeast(0L)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
@@ -691,7 +700,8 @@ object YtDlpEngine {
                 fileName = cleanName,
                 title = title,
                 uri = uri,
-                mimeType = mimeType
+                mimeType = mimeType,
+                fileSizeBytes = fileSize
             )
         } else {
             @Suppress("DEPRECATION")
@@ -705,7 +715,8 @@ object YtDlpEngine {
                 fileName = cleanName,
                 title = title,
                 uri = Uri.fromFile(destFile),
-                mimeType = mimeType
+                mimeType = mimeType,
+                fileSizeBytes = fileSize
             )
         }
     }

@@ -3,6 +3,7 @@ package com.rahabi.ytdownloader.data
 import android.content.Context
 import com.rahabi.ytdownloader.model.AppLanguage
 import com.rahabi.ytdownloader.model.AppSettings
+import com.rahabi.ytdownloader.model.AudioBitrate
 import com.rahabi.ytdownloader.model.DownloadMode
 import com.rahabi.ytdownloader.model.DownloadTask
 import com.rahabi.ytdownloader.model.HistoryEntry
@@ -22,6 +23,9 @@ class SettingsRepository(context: Context) {
         val quality = prefs.getString(KEY_QUALITY, QualityPreset.COMPATIBLE_1080.name)
             ?.let { runCatching { QualityPreset.valueOf(it) }.getOrNull() }
             ?: QualityPreset.COMPATIBLE_1080
+        val bitrate = prefs.getString(KEY_AUDIO_BITRATE, AudioBitrate.KBPS_320.name)
+            ?.let { runCatching { AudioBitrate.valueOf(it) }.getOrNull() }
+            ?: AudioBitrate.KBPS_320
         val lang = prefs.getString(KEY_LANG, AppLanguage.AR.name)
             ?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() }
             ?: AppLanguage.AR
@@ -30,6 +34,7 @@ class SettingsRepository(context: Context) {
         return AppSettings(
             defaultMode = mode,
             defaultQuality = quality,
+            audioBitrate = bitrate,
             includeSubtitles = subs,
             language = lang,
             darkTheme = dark
@@ -40,6 +45,7 @@ class SettingsRepository(context: Context) {
         prefs.edit()
             .putString(KEY_MODE, settings.defaultMode.name)
             .putString(KEY_QUALITY, settings.defaultQuality.name)
+            .putString(KEY_AUDIO_BITRATE, settings.audioBitrate.name)
             .putBoolean(KEY_SUBTITLES, settings.includeSubtitles)
             .putString(KEY_LANG, settings.language.name)
             .putBoolean(KEY_DARK_THEME, settings.darkTheme)
@@ -65,7 +71,9 @@ class SettingsRepository(context: Context) {
                             mode = mode,
                             timestampMillis = o.getLong("timestampMillis"),
                             thumbnailUrl = o.optString("thumbnailUrl").takeIf { it.isNotBlank() },
-                            qualityLabel = o.optString("qualityLabel", "")
+                            qualityLabel = o.optString("qualityLabel", ""),
+                            fileSizeBytes = o.optLong("fileSizeBytes", 0L),
+                            durationSeconds = o.optLong("durationSeconds", 0L)
                         )
                     )
                 }
@@ -96,6 +104,8 @@ class SettingsRepository(context: Context) {
                         put("timestampMillis", entry.timestampMillis)
                         put("thumbnailUrl", entry.thumbnailUrl ?: "")
                         put("qualityLabel", entry.qualityLabel)
+                        put("fileSizeBytes", entry.fileSizeBytes)
+                        put("durationSeconds", entry.durationSeconds)
                     }
                 )
             }
@@ -121,6 +131,9 @@ class SettingsRepository(context: Context) {
                         TaskStatus.PREPARING, TaskStatus.DOWNLOADING, TaskStatus.SAVING -> TaskStatus.PAUSED
                         else -> rawStatus
                     }
+                    val bitrate = o.optString("audioBitrate", AudioBitrate.KBPS_320.name)
+                        .let { runCatching { AudioBitrate.valueOf(it) }.getOrNull() }
+                        ?: AudioBitrate.KBPS_320
                     val est = o.optLong("estimatedBytes", -1L).takeIf { it > 0L }
                     add(
                         DownloadTask(
@@ -132,6 +145,8 @@ class SettingsRepository(context: Context) {
                             quality = quality,
                             customFormatSelector = o.optString("customFormatSelector").takeIf { it.isNotBlank() },
                             qualityLabel = o.optString("qualityLabel", ""),
+                            audioBitrate = bitrate,
+                            durationSeconds = o.optLong("durationSeconds", 0L),
                             includeSubtitles = o.optBoolean("includeSubtitles", false),
                             estimatedBytes = est,
                             playlistTitle = o.optString("playlistTitle").takeIf { it.isNotBlank() },
@@ -168,6 +183,8 @@ class SettingsRepository(context: Context) {
                     put("quality", task.quality.name)
                     put("customFormatSelector", task.customFormatSelector ?: "")
                     put("qualityLabel", task.qualityLabel)
+                    put("audioBitrate", task.audioBitrate.name)
+                    put("durationSeconds", task.durationSeconds)
                     put("includeSubtitles", task.includeSubtitles)
                     put("estimatedBytes", task.estimatedBytes ?: -1L)
                     put("playlistTitle", task.playlistTitle ?: "")
@@ -192,6 +209,7 @@ class SettingsRepository(context: Context) {
         private const val PREFS_NAME = "rahabi_yt_prefs"
         private const val KEY_MODE = "default_mode"
         private const val KEY_QUALITY = "default_quality"
+        private const val KEY_AUDIO_BITRATE = "audio_bitrate"
         private const val KEY_SUBTITLES = "include_subtitles"
         private const val KEY_LANG = "app_language"
         private const val KEY_DARK_THEME = "dark_theme"

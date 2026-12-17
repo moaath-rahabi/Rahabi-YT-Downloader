@@ -5,17 +5,26 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.MediaStore
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Image
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,61 +35,58 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.AudioFile
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Queue
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.SystemUpdateAlt
+import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.filled.VideoLibrary
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -93,29 +99,42 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
-import com.rahabi.ytdownloader.R
 import com.rahabi.ytdownloader.engine.YtDlpEngine
 import com.rahabi.ytdownloader.model.AppLanguage
 import com.rahabi.ytdownloader.model.AppSettings
+import com.rahabi.ytdownloader.model.AudioBitrate
 import com.rahabi.ytdownloader.model.DownloadMode
 import com.rahabi.ytdownloader.model.DownloadTask
 import com.rahabi.ytdownloader.model.HistoryEntry
+import com.rahabi.ytdownloader.model.PlaylistEntryItem
 import com.rahabi.ytdownloader.model.QualityOption
 import com.rahabi.ytdownloader.model.QualityPreset
 import com.rahabi.ytdownloader.model.TaskStatus
 import com.rahabi.ytdownloader.model.VideoPreview
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.rahabi.ytdownloader.ui.components.CircularIconAction
+import com.rahabi.ytdownloader.ui.components.EmeraldGradientButton
+import com.rahabi.ytdownloader.ui.components.EmeraldProgressBar
+import com.rahabi.ytdownloader.ui.components.EmeraldToastBanner
+import com.rahabi.ytdownloader.ui.components.EmptyStateView
+import com.rahabi.ytdownloader.ui.components.FloatingGlassBottomBar
+import com.rahabi.ytdownloader.ui.components.RahabiCard
+import com.rahabi.ytdownloader.ui.components.RahabiSegmentedControl
+import com.rahabi.ytdownloader.ui.components.RahabiTopBar
+import com.rahabi.ytdownloader.ui.theme.TabularNumberStyle
+import com.rahabi.ytdownloader.ui.theme.rahabiColors
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -128,6 +147,8 @@ fun MainScreen(viewModel: MainViewModel) {
     val isLoadingPreview by viewModel.isLoadingPreview.collectAsStateWithLifecycle()
     val isLoadingSizes by viewModel.isLoadingSizes.collectAsStateWithLifecycle()
     val isExpandingPlaylist by viewModel.isExpandingPlaylist.collectAsStateWithLifecycle()
+    val playlistEntries by viewModel.playlistEntries.collectAsStateWithLifecycle()
+    val selectedPlaylistIds by viewModel.selectedPlaylistIds.collectAsStateWithLifecycle()
     val previewError by viewModel.previewError.collectAsStateWithLifecycle()
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
     val logs by viewModel.logs.collectAsStateWithLifecycle()
@@ -135,9 +156,11 @@ fun MainScreen(viewModel: MainViewModel) {
     val isUpdating by viewModel.isUpdatingEngine.collectAsStateWithLifecycle()
     val bannerMessage by viewModel.bannerMessage.collectAsStateWithLifecycle()
 
+    val colors = MaterialTheme.rahabiColors
     val strings = remember(settings.language) { stringsFor(settings.language) }
     val layoutDirection = if (settings.language == AppLanguage.AR) LayoutDirection.Rtl else LayoutDirection.Ltr
     var selectedTab by remember { mutableIntStateOf(0) }
+    var showPlaylistSheet by remember { mutableStateOf(false) }
 
     val activeQueueCount = tasks.count {
         it.status == TaskStatus.QUEUED ||
@@ -146,200 +169,136 @@ fun MainScreen(viewModel: MainViewModel) {
             it.status == TaskStatus.PAUSED ||
             it.status == TaskStatus.SAVING
     }
+    val hasFailedTasks = tasks.any { it.status == TaskStatus.FAILED }
+
+    LaunchedEffect(bannerMessage) {
+        if (bannerMessage != null) {
+            delay(4000L)
+            viewModel.dismissBanner()
+        }
+    }
 
     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
         Scaffold(
+            containerColor = colors.background,
             topBar = {
-                TopAppBar(
-                    title = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.brand_logo),
-                                contentDescription = strings.appTitle,
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                            )
-                            Text(
-                                text = strings.appTitle,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ),
-                    actions = {
-                        AssistChip(
-                            onClick = { viewModel.toggleLanguage() },
-                            label = { Text(strings.langToggle, fontWeight = FontWeight.SemiBold) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Default.Language,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        )
-                        IconButton(onClick = { viewModel.toggleTheme() }) {
-                            Icon(
-                                imageVector = if (settings.darkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
-                                contentDescription = "Theme"
-                            )
-                        }
-                        IconButton(
-                            onClick = { viewModel.updateYtDlp() },
-                            enabled = !isUpdating
-                        ) {
-                            if (isUpdating) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.SystemUpdateAlt,
-                                    contentDescription = strings.updateEngine
-                                )
-                            }
-                        }
-                    }
+                RahabiTopBar(
+                    title = strings.appTitle,
+                    langLabel = strings.langToggle,
+                    darkTheme = settings.darkTheme,
+                    isUpdating = isUpdating,
+                    updateContentDesc = strings.updateEngine,
+                    onToggleLang = viewModel::toggleLanguage,
+                    onToggleTheme = viewModel::toggleTheme,
+                    onUpdateEngine = viewModel::updateYtDlp
                 )
-            },
-            bottomBar = {
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    NavigationBarItem(
-                        selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
-                        icon = { Icon(Icons.Default.Download, contentDescription = null) },
-                        label = { Text(strings.navDownload) }
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
-                        icon = {
-                            BadgedBox(
-                                badge = {
-                                    if (activeQueueCount > 0) {
-                                        Badge { Text("$activeQueueCount") }
-                                    }
-                                }
-                            ) {
-                                Icon(Icons.Default.Queue, contentDescription = null)
-                            }
-                        },
-                        label = { Text(strings.navQueue) }
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == 2,
-                        onClick = { selectedTab = 2 },
-                        icon = {
-                            BadgedBox(
-                                badge = {
-                                    if (history.isNotEmpty()) {
-                                        Badge { Text("${history.size}") }
-                                    }
-                                }
-                            ) {
-                                Icon(Icons.Default.VideoLibrary, contentDescription = null)
-                            }
-                        },
-                        label = { Text(strings.navLibrary) }
-                    )
-                }
             }
         ) { innerPadding ->
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
+                    .background(colors.background)
+                    .padding(top = innerPadding.calculateTopPadding())
             ) {
-                AnimatedVisibility(visible = bannerMessage != null) {
-                    bannerMessage?.let { msg ->
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant
+                Column(modifier = Modifier.fillMaxSize()) {
+                    AnimatedVisibility(
+                        visible = bannerMessage != null,
+                        enter = fadeIn(tween(200)),
+                        exit = fadeOut(tween(200))
+                    ) {
+                        bannerMessage?.let { msg ->
+                            EmeraldToastBanner(
+                                message = msg,
+                                onDismiss = viewModel::dismissBanner,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                             )
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = msg,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(
-                                    onClick = { viewModel.dismissBanner() },
-                                    modifier = Modifier.size(26.dp)
-                                ) {
-                                    Icon(Icons.Default.Clear, contentDescription = "Dismiss", modifier = Modifier.size(16.dp))
+                        }
+                    }
+
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        transitionSpec = {
+                            fadeIn(tween(200)) togetherWith fadeOut(tween(150))
+                        },
+                        label = "tabSwitch",
+                        modifier = Modifier.weight(1f)
+                    ) { tab ->
+                        when (tab) {
+                            0 -> DownloadTabContent(
+                                strings = strings,
+                                settings = settings,
+                                urlInput = urlInput,
+                                urlError = urlError,
+                                preview = preview,
+                                selectedOptionId = selectedOptionId,
+                                selectedPlaylistCount = selectedPlaylistIds.size,
+                                isLoadingPreview = isLoadingPreview,
+                                isLoadingSizes = isLoadingSizes,
+                                isExpandingPlaylist = isExpandingPlaylist,
+                                hasActiveQueue = activeQueueCount > 0,
+                                previewError = previewError,
+                                onUrlChange = viewModel::onUrlChange,
+                                onPasteAndFetch = viewModel::applySharedText,
+                                onFetchPreview = viewModel::fetchPreview,
+                                onOpenPlaylistPicker = { showPlaylistSheet = true },
+                                onSelectOption = viewModel::selectQualityOption,
+                                onModeChange = viewModel::setMode,
+                                onQualityChange = viewModel::setQuality,
+                                onAudioBitrateChange = viewModel::setAudioBitrate,
+                                onSubtitlesChange = viewModel::setIncludeSubtitles,
+                                onEnqueue = {
+                                    viewModel.enqueueDownload {
+                                        selectedTab = 1
+                                    }
                                 }
-                            }
+                            )
+
+                            1 -> QueueTabContent(
+                                strings = strings,
+                                tasks = tasks,
+                                logs = logs,
+                                onPause = viewModel::pauseTask,
+                                onResume = viewModel::resumeTask,
+                                onCancel = viewModel::cancelTask,
+                                onPauseAll = viewModel::pauseAllTasks,
+                                onResumeRemaining = viewModel::resumeRemainingTasks,
+                                onClearCompleted = viewModel::clearCompletedTasks,
+                                onClearLogs = viewModel::clearLogs,
+                                onGoToDownload = { selectedTab = 0 }
+                            )
+
+                            else -> LibraryTabContent(
+                                strings = strings,
+                                history = history,
+                                onRemove = viewModel::removeHistoryItem,
+                                onGoToDownload = { selectedTab = 0 }
+                            )
                         }
                     }
                 }
 
-                when (selectedTab) {
-                    0 -> DownloadTabContent(
-                        strings = strings,
-                        settings = settings,
-                        urlInput = urlInput,
-                        urlError = urlError,
-                        preview = preview,
-                        selectedOptionId = selectedOptionId,
-                        isLoadingPreview = isLoadingPreview,
-                        isLoadingSizes = isLoadingSizes,
-                        isExpandingPlaylist = isExpandingPlaylist,
-                        previewError = previewError,
-                        onUrlChange = viewModel::onUrlChange,
-                        onPasteAndFetch = { pasted ->
-                            viewModel.applySharedText(pasted)
-                        },
-                        onFetchPreview = viewModel::fetchPreview,
-                        onSelectOption = viewModel::selectQualityOption,
-                        onModeChange = viewModel::setMode,
-                        onQualityChange = viewModel::setQuality,
-                        onSubtitlesChange = viewModel::setIncludeSubtitles,
-                        onEnqueue = {
-                            viewModel.enqueueDownload {
-                                selectedTab = 1
-                            }
-                        }
-                    )
-
-                    1 -> QueueTabContent(
-                        strings = strings,
-                        tasks = tasks,
-                        logs = logs,
-                        onPause = viewModel::pauseTask,
-                        onResume = viewModel::resumeTask,
-                        onCancel = viewModel::cancelTask,
-                        onPauseAll = viewModel::pauseAllTasks,
-                        onResumeRemaining = viewModel::resumeRemainingTasks,
-                        onClearCompleted = viewModel::clearCompletedTasks,
-                        onClearLogs = viewModel::clearLogs
-                    )
-
-                    else -> LibraryTabContent(
-                        strings = strings,
-                        history = history,
-                        onRemove = viewModel::removeHistoryItem
-                    )
-                }
+                FloatingGlassBottomBar(
+                    selectedTab = selectedTab,
+                    labels = Triple(strings.navDownload, strings.navQueue, strings.navLibrary),
+                    activeQueueCount = activeQueueCount,
+                    hasFailedTasks = hasFailedTasks,
+                    libraryCount = history.size,
+                    onSelectTab = { selectedTab = it },
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
             }
+        }
+
+        if (showPlaylistSheet && playlistEntries.isNotEmpty()) {
+            PlaylistPickerSheet(
+                strings = strings,
+                entries = playlistEntries,
+                selectedIds = selectedPlaylistIds,
+                onToggleEntry = viewModel::togglePlaylistEntry,
+                onSelectAll = viewModel::selectAllPlaylistEntries,
+                onDeselectAll = viewModel::deselectAllPlaylistEntries,
+                onDismiss = { showPlaylistSheet = false }
+            )
         }
     }
 }
@@ -353,105 +312,224 @@ private fun DownloadTabContent(
     urlError: String?,
     preview: VideoPreview?,
     selectedOptionId: String?,
+    selectedPlaylistCount: Int,
     isLoadingPreview: Boolean,
     isLoadingSizes: Boolean,
     isExpandingPlaylist: Boolean,
+    hasActiveQueue: Boolean,
     previewError: String?,
     onUrlChange: (String) -> Unit,
     onPasteAndFetch: (String) -> Unit,
     onFetchPreview: () -> Unit,
+    onOpenPlaylistPicker: () -> Unit,
     onSelectOption: (QualityOption) -> Unit,
     onModeChange: (DownloadMode) -> Unit,
     onQualityChange: (QualityPreset) -> Unit,
+    onAudioBitrateChange: (AudioBitrate) -> Unit,
     onSubtitlesChange: (Boolean) -> Unit,
     onEnqueue: () -> Unit
 ) {
     val context = LocalContext.current
+    val colors = MaterialTheme.rahabiColors
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var clipboardYtUrl by remember { mutableStateOf<String?>(null) }
+
+    fun scanClipboardForYoutube() {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val clip = cm?.primaryClip?.getItemAt(0)?.text?.toString()
+        val found = clip?.let { YtDlpEngine.extractFirstUrl(it) }
+            ?.takeIf { YtDlpEngine.isYouTubeUrl(it) }
+        clipboardYtUrl = found
+    }
+
+    LaunchedEffect(Unit) {
+        scanClipboardForYoutube()
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                scanClipboardForYoutube()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // URL Input Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(16.dp)
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+        // 1. Unified URL Input Card
+        RahabiCard {
+            OutlinedTextField(
+                value = urlInput,
+                onValueChange = onUrlChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(strings.urlLabel, style = MaterialTheme.typography.labelMedium) },
+                placeholder = {
+                    Text(
+                        text = strings.urlPlaceholder,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                isError = urlError != null,
+                supportingText = urlError?.let { { Text(it, color = colors.destructive) } },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                    textDirection = TextDirection.Ltr
+                ),
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = colors.emerald,
+                    unfocusedBorderColor = colors.cardBorder,
+                    focusedContainerColor = colors.elevatedSurface,
+                    unfocusedContainerColor = colors.elevatedSurface,
+                    focusedLabelColor = colors.emerald,
+                    unfocusedLabelColor = colors.textMuted,
+                    cursorColor = colors.emerald
+                ),
+                trailingIcon = {
+                    if (urlInput.isNotEmpty()) {
+                        IconButton(onClick = { onUrlChange("") }) {
+                            Icon(Icons.Default.Clear, contentDescription = strings.clear, tint = colors.textMuted)
+                        }
+                    }
+                }
+            )
+
+            // Auto-detected Clipboard Chip
+            val suggestedClip = clipboardYtUrl?.takeIf {
+                it != YtDlpEngine.extractFirstUrl(urlInput)
+            }
+            AnimatedVisibility(visible = suggestedClip != null) {
+                suggestedClip?.let { link ->
+                    Surface(
+                        onClick = { onPasteAndFetch(link) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = colors.emeraldTint,
+                        border = BorderStroke(1.dp, colors.emeraldBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Link,
+                                contentDescription = null,
+                                tint = colors.emerald,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = strings.clipboardDetected,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.emerald,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Full-width 35% Paste + 65% Fetch Details row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedTextField(
-                    value = urlInput,
-                    onValueChange = onUrlChange,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(strings.urlLabel) },
-                    placeholder = { Text(strings.urlPlaceholder) },
-                    isError = urlError != null,
-                    supportingText = urlError?.let { { Text(it) } },
-                    singleLine = true,
-                    trailingIcon = {
-                        if (urlInput.isNotEmpty()) {
-                            IconButton(onClick = { onUrlChange("") }) {
-                                Icon(Icons.Default.Clear, contentDescription = strings.clear)
-                            }
+                OutlinedButton(
+                    onClick = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        val clip = cm?.primaryClip?.getItemAt(0)?.text?.toString()
+                        if (!clip.isNullOrBlank()) {
+                            onPasteAndFetch(clip.trim())
                         }
-                    }
-                )
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, colors.cardBorder),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    modifier = Modifier
+                        .weight(0.36f)
+                        .height(46.dp)
+                ) {
+                    Icon(Icons.Default.ContentPaste, null, tint = colors.textPrimary, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = strings.paste,
+                        color = colors.textPrimary,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(
-                        onClick = {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            val clip = cm?.primaryClip?.getItemAt(0)?.text?.toString()
-                            if (!clip.isNullOrBlank()) {
-                                onPasteAndFetch(clip.trim())
-                            }
-                        }
+                val isFetching = isLoadingPreview || isLoadingSizes
+                Surface(
+                    onClick = { if (!isFetching) onFetchPreview() },
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.emerald,
+                    modifier = Modifier
+                        .weight(0.64f)
+                        .height(46.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp)
                     ) {
-                        Icon(Icons.Default.ContentPaste, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(strings.paste)
-                    }
-
-                    Button(
-                        onClick = onFetchPreview,
-                        enabled = !isLoadingPreview && !isLoadingSizes
-                    ) {
-                        if (isLoadingPreview || isLoadingSizes) {
+                        if (isFetching) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
+                                color = colors.onEmerald
                             )
                         } else {
-                            Icon(Icons.Default.Search, null, Modifier.size(18.dp))
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                tint = colors.onEmerald,
+                                modifier = Modifier.size(17.dp)
+                            )
                         }
                         Spacer(Modifier.width(6.dp))
-                        Text(strings.fetchInfo)
+                        Text(
+                            text = if (isFetching) strings.fetchingInfo else strings.fetchInfo,
+                            color = colors.onEmerald,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
         }
 
-        // Loading Preview Indicator
+        // Loading Skeleton Card when preview == null
         AnimatedVisibility(visible = isLoadingPreview && preview == null) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(16.dp)
-            ) {
+            RahabiCard(contentPadding = 14.dp) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
-                    Text(strings.fetchingInfo, style = MaterialTheme.typography.bodyMedium)
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.2.dp,
+                        color = colors.emerald
+                    )
+                    Text(
+                        text = strings.fetchingInfo,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textPrimary
+                    )
                 }
             }
         }
@@ -462,132 +540,165 @@ private fun DownloadTabContent(
                 Text(
                     text = err,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    color = colors.destructive,
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
             }
         }
 
-        // Video Preview + Per-Resolution File Size Picker
+        // 2. Compact Media / Playlist Preview Card
         AnimatedVisibility(visible = preview != null) {
             preview?.let { info ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = RoundedCornerShape(16.dp)
+                RahabiCard(
+                    borderColor = if (info.playlistItemCount > 0) colors.emeraldBorder else colors.cardBorder,
+                    contentPadding = 12.dp
                 ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (info.playlistItemCount > 0) Modifier.clickable(onClick = onOpenPlaylistPicker)
+                                else Modifier
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        if (!info.thumbnailUrl.isNullOrBlank()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(16f / 9f)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                            ) {
+                        Box(
+                            modifier = Modifier
+                                .width(88.dp)
+                                .height(62.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colors.elevatedSurface)
+                        ) {
+                            if (!info.thumbnailUrl.isNullOrBlank()) {
                                 AsyncImage(
                                     model = info.thumbnailUrl,
                                     contentDescription = info.title,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
-                                val dur = YtDlpEngine.formatDuration(info.durationSeconds)
-                                if (dur.isNotEmpty()) {
-                                    Surface(
-                                        color = Color.Black.copy(alpha = 0.78f),
-                                        shape = RoundedCornerShape(6.dp),
-                                        modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .padding(8.dp)
-                                    ) {
-                                        Text(
-                                            text = dur,
-                                            color = Color.White,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 11.sp,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
+                            } else {
+                                Icon(
+                                    imageVector = if (info.playlistItemCount > 0) {
+                                        Icons.AutoMirrored.Filled.PlaylistPlay
+                                    } else {
+                                        Icons.Default.PlayArrow
+                                    },
+                                    contentDescription = null,
+                                    tint = colors.emerald,
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .align(Alignment.Center)
+                                )
+                            }
+
+                            val badgeText = when {
+                                info.playlistItemCount > 0 -> "${info.playlistItemCount}"
+                                info.durationSeconds > 0L -> YtDlpEngine.formatDuration(info.durationSeconds)
+                                else -> ""
+                            }
+                            if (badgeText.isNotEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(4.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color.Black.copy(alpha = 0.78f))
+                                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = badgeText,
+                                        color = Color.White,
+                                        style = TabularNumberStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    )
                                 }
                             }
                         }
 
-                        Text(
-                            text = info.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (info.uploader.isNotBlank()) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             Text(
-                                text = info.uploader,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary
+                                text = info.title,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = colors.textPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
+
+                            if (info.playlistItemCount > 0) {
+                                val countDisplay = if (selectedPlaylistCount in 1 until info.playlistItemCount) {
+                                    "$selectedPlaylistCount/${info.playlistItemCount}"
+                                } else {
+                                    "${info.playlistItemCount}"
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = colors.emeraldTint,
+                                    border = BorderStroke(1.dp, colors.emeraldBorder)
+                                ) {
+                                    Text(
+                                        text = "${strings.playlistBadge} · $countDisplay ${strings.videosCountLabel}",
+                                        style = TabularNumberStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                                        color = colors.emerald,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            } else if (info.uploader.isNotBlank()) {
+                                Text(
+                                    text = info.uploader,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.emerald,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
 
                         if (info.playlistItemCount > 0) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                    Text(
-                                        text = "${strings.playlistBadge} · ${info.playlistItemCount} ${strings.videosCountLabel}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                }
+                            IconButton(onClick = onOpenPlaylistPicker, modifier = Modifier.size(32.dp)) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = strings.selectPlaylistVideos,
+                                    tint = colors.emerald
+                                )
                             }
-                        } else if (info.options.isNotEmpty()) {
-                            Text(
-                                text = strings.previewQualityTitle,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
-                            )
+                        }
+                    }
 
+                    // Compact Resolution & File-Size Pills for single videos
+                    if (info.playlistItemCount == 0) {
+                        if (info.options.isNotEmpty()) {
                             FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 info.options.forEach { option ->
+                                    val selected = option.id == selectedOptionId
                                     val sizeStr = YtDlpEngine.formatBytes(option.estimatedBytes)
-                                        .ifEmpty { strings.sizeUnknown }
-                                    FilterChip(
-                                        selected = option.id == selectedOptionId,
-                                        onClick = { onSelectOption(option) },
-                                        label = { Text("${option.label} · $sizeStr") }
+                                    val labelText = if (sizeStr.isNotEmpty()) "${option.label} · $sizeStr" else option.label
+                                    SelectableTechPill(
+                                        text = labelText,
+                                        selected = selected,
+                                        onClick = { onSelectOption(option) }
                                     )
                                 }
                             }
                         } else if (isLoadingSizes) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.padding(top = 2.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = colors.emerald
                                 )
                                 Text(
                                     text = strings.loadingSizes,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = colors.textMuted
                                 )
                             }
                         }
@@ -596,78 +707,126 @@ private fun DownloadTabContent(
             }
         }
 
-        // Mode & Fallback Quality Options Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(16.dp)
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(strings.modeTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    FilterChip(
-                        selected = settings.defaultMode == DownloadMode.SINGLE_VIDEO,
-                        onClick = { onModeChange(DownloadMode.SINGLE_VIDEO) },
-                        label = { Text(strings.modeSingle) },
-                        leadingIcon = { Icon(Icons.Default.VideoFile, null, Modifier.size(18.dp)) }
-                    )
-                    FilterChip(
-                        selected = settings.defaultMode == DownloadMode.PLAYLIST,
-                        onClick = { onModeChange(DownloadMode.PLAYLIST) },
-                        label = { Text(strings.modePlaylist) },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null, Modifier.size(18.dp)) }
-                    )
-                    FilterChip(
-                        selected = settings.defaultMode == DownloadMode.AUDIO_MP3,
-                        onClick = { onModeChange(DownloadMode.AUDIO_MP3) },
-                        label = { Text(strings.modeAudio) },
-                        leadingIcon = { Icon(Icons.Default.AudioFile, null, Modifier.size(18.dp)) }
+        // 3. Download Options Card
+        RahabiCard {
+            Text(
+                text = strings.modeTitle,
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.textMuted
+            )
+
+            val modeIdx = when (settings.defaultMode) {
+                DownloadMode.SINGLE_VIDEO -> 0
+                DownloadMode.PLAYLIST -> 1
+                DownloadMode.AUDIO_MP3 -> 2
+            }
+            RahabiSegmentedControl(
+                options = listOf(strings.modeSingleShort, strings.modePlaylistShort, strings.modeAudioShort),
+                selectedIndex = modeIdx,
+                onSelect = { idx ->
+                    onModeChange(
+                        when (idx) {
+                            0 -> DownloadMode.SINGLE_VIDEO
+                            1 -> DownloadMode.PLAYLIST
+                            else -> DownloadMode.AUDIO_MP3
+                        }
                     )
                 }
+            )
 
-                AnimatedVisibility(visible = settings.defaultMode != DownloadMode.AUDIO_MP3) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (preview == null || preview.options.isEmpty()) {
-                            Text(strings.qualityTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                FilterChip(
-                                    selected = settings.defaultQuality == QualityPreset.COMPATIBLE_1080,
-                                    onClick = { onQualityChange(QualityPreset.COMPATIBLE_1080) },
-                                    label = { Text(strings.qualityCompatible) }
+            AnimatedContent(
+                targetState = settings.defaultMode == DownloadMode.AUDIO_MP3,
+                transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) },
+                label = "qualitySwap"
+            ) { isAudio ->
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (isAudio) {
+                        Text(
+                            text = strings.audioBitrateTitle,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.textMuted
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AudioBitrate.entries.forEach { bitrate ->
+                                EqualWidthQualityPill(
+                                    text = bitrate.label,
+                                    selected = settings.audioBitrate == bitrate,
+                                    onClick = { onAudioBitrateChange(bitrate) },
+                                    modifier = Modifier.weight(1f)
                                 )
-                                FilterChip(
-                                    selected = settings.defaultQuality == QualityPreset.BEST,
-                                    onClick = { onQualityChange(QualityPreset.BEST) },
-                                    label = { Text(strings.qualityBest) }
-                                )
-                                FilterChip(
-                                    selected = settings.defaultQuality == QualityPreset.DATA_SAVER_720,
-                                    onClick = { onQualityChange(QualityPreset.DATA_SAVER_720) },
-                                    label = { Text(strings.quality720) }
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = strings.qualityTitle,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.textMuted
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val qualityItems = listOf(
+                                QualityPreset.ULTRA_4K to strings.quality4k,
+                                QualityPreset.COMPATIBLE_1080 to strings.qualityCompatible,
+                                QualityPreset.DATA_SAVER_720 to strings.quality720,
+                                QualityPreset.BEST to strings.qualityBest
+                            )
+                            qualityItems.forEach { (preset, label) ->
+                                EqualWidthQualityPill(
+                                    text = label,
+                                    selected = settings.defaultQuality == preset,
+                                    onClick = { onQualityChange(preset) },
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
                         }
 
+                        // Subtitles Row
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(strings.subtitlesLabel, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                Text(strings.subtitlesHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Subtitles,
+                                    contentDescription = null,
+                                    tint = colors.emerald,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = strings.subtitlesLabel,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = colors.textPrimary
+                                    )
+                                    Text(
+                                        text = strings.subtitlesHint,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textMuted
+                                    )
+                                }
                             }
                             Switch(
                                 checked = settings.includeSubtitles,
-                                onCheckedChange = onSubtitlesChange
+                                onCheckedChange = onSubtitlesChange,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = colors.onEmerald,
+                                    checkedTrackColor = colors.emerald,
+                                    uncheckedThumbColor = colors.textMuted,
+                                    uncheckedTrackColor = colors.elevatedSurface,
+                                    uncheckedBorderColor = colors.cardBorder
+                                )
                             )
                         }
                     }
@@ -675,28 +834,219 @@ private fun DownloadTabContent(
             }
         }
 
-        // Start / Add to Queue CTA
-        Button(
-            onClick = onEnqueue,
+        // 4. Prominent Emerald Gradient CTA
+        val ctaLabel = when {
+            isExpandingPlaylist -> strings.loadingPlaylist
+            hasActiveQueue -> strings.addToQueue
+            else -> strings.startDownload
+        }
+        EmeraldGradientButton(
+            text = ctaLabel,
+            icon = Icons.Default.Download,
+            isLoading = isExpandingPlaylist,
             enabled = !isExpandingPlaylist,
+            onClick = onEnqueue
+        )
+    }
+}
+
+@Composable
+private fun SelectableTechPill(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.rahabiColors
+    val bg by animateColorAsState(
+        targetValue = if (selected) colors.emerald else colors.elevatedSurface,
+        animationSpec = tween(180),
+        label = "pillBg"
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) colors.onEmerald else colors.textPrimary,
+        animationSpec = tween(180),
+        label = "pillFg"
+    )
+    val border = if (selected) colors.emerald else colors.cardBorder
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = bg,
+        border = BorderStroke(1.dp, border)
+    ) {
+        Text(
+            text = text,
+            color = fg,
+            style = TabularNumberStyle.copy(
+                fontSize = 11.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            ),
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+        )
+    }
+}
+
+@Composable
+private fun EqualWidthQualityPill(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.rahabiColors
+    val bg by animateColorAsState(
+        targetValue = if (selected) colors.emerald else colors.elevatedSurface,
+        animationSpec = tween(180),
+        label = "eqBg"
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) colors.onEmerald else colors.textPrimary,
+        animationSpec = tween(180),
+        label = "eqFg"
+    )
+    Box(
+        modifier = modifier
+            .height(38.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .border(1.dp, if (selected) colors.emerald else colors.cardBorder, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            color = fg,
+            style = TabularNumberStyle.copy(
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            ),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlaylistPickerSheet(
+    strings: AppStrings,
+    entries: List<PlaylistEntryItem>,
+    selectedIds: Set<String>,
+    onToggleEntry: (String) -> Unit,
+    onSelectAll: () -> Unit,
+    onDeselectAll: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = MaterialTheme.rahabiColors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.surface,
+        contentColor = colors.textPrimary
+    ) {
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp),
-            shape = RoundedCornerShape(14.dp)
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (isExpandingPlaylist) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.onPrimary
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(strings.loadingPlaylist, fontWeight = FontWeight.Bold)
-            } else {
-                Icon(Icons.Default.Download, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(strings.addToQueue, fontWeight = FontWeight.Bold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text(
+                        text = strings.selectPlaylistVideos,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary
+                    )
+                    Text(
+                        text = "${selectedIds.size} / ${entries.size} ${strings.selectedCountLabel}",
+                        style = TabularNumberStyle.copy(fontSize = 12.sp),
+                        color = colors.emerald
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = if (selectedIds.size == entries.size) onDeselectAll else onSelectAll) {
+                        Text(
+                            text = if (selectedIds.size == entries.size) strings.deselectAll else strings.selectAll,
+                            color = colors.emerald,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(entries, key = { it.id }) { entry ->
+                    val checked = entry.id in selectedIds
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (checked) colors.emeraldTint else colors.elevatedSurface)
+                            .border(
+                                1.dp,
+                                if (checked) colors.emeraldBorder else colors.cardBorder,
+                                RoundedCornerShape(14.dp)
+                            )
+                            .clickable { onToggleEntry(entry.id) }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { onToggleEntry(entry.id) },
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = colors.emerald,
+                                checkmarkColor = colors.onEmerald,
+                                uncheckedColor = colors.textMuted
+                            )
+                        )
+                        if (!entry.thumbnailUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = entry.thumbnailUrl,
+                                contentDescription = entry.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .width(64.dp)
+                                    .height(42.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(colors.background)
+                            )
+                        }
+                        Text(
+                            text = entry.title,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = colors.textPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            EmeraldGradientButton(
+                text = strings.doneLabel,
+                icon = Icons.Default.Download,
+                enabled = selectedIds.isNotEmpty(),
+                onClick = onDismiss
+            )
         }
     }
 }
@@ -713,9 +1063,11 @@ private fun QueueTabContent(
     onPauseAll: () -> Unit,
     onResumeRemaining: () -> Unit,
     onClearCompleted: () -> Unit,
-    onClearLogs: () -> Unit
+    onClearLogs: () -> Unit,
+    onGoToDownload: () -> Unit
 ) {
     val context = LocalContext.current
+    val colors = MaterialTheme.rahabiColors
     var logsExpanded by remember { mutableStateOf(false) }
     var filterTab by remember { mutableIntStateOf(0) }
 
@@ -725,6 +1077,7 @@ private fun QueueTabContent(
     val remainingCount = tasks.count { it.status != TaskStatus.COMPLETED && it.status != TaskStatus.CANCELLED }
     val hasRunningOrQueued = tasks.any { it.isRunning || it.status == TaskStatus.QUEUED }
     val hasPausedOrFailed = tasks.any { it.status == TaskStatus.PAUSED || it.status == TaskStatus.FAILED }
+    val activeSpeedText = tasks.firstOrNull { it.isRunning && it.speedText.isNotBlank() }?.speedText
 
     val orderedTasks = remember(tasks, filterTab) {
         val base = when (filterTab) {
@@ -742,17 +1095,16 @@ private fun QueueTabContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 94.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (tasks.isNotEmpty()) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+            // Overall Progress Summary Card
+            RahabiCard(contentPadding = 14.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     val summaryText = buildList {
                         add("${strings.queueSummaryDone}: $completedCount / $totalCount")
@@ -761,60 +1113,94 @@ private fun QueueTabContent(
                     }.joinToString(" · ")
                     Text(
                         text = summaryText,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
+                        style = TabularNumberStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                        color = colors.textPrimary,
+                        modifier = Modifier.weight(1f)
                     )
-                    LinearProgressIndicator(
-                        progress = { if (totalCount > 0) (completedCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f) else 0f },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(7.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (hasRunningOrQueued) {
-                            OutlinedButton(onClick = onPauseAll) {
-                                Icon(Icons.Default.Pause, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(strings.pauseAll)
+                    if (!activeSpeedText.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = colors.cyanGlow.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = activeSpeedText,
+                                style = TabularNumberStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                                color = colors.cyanGlow,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+
+                EmeraldProgressBar(
+                    progress = if (totalCount > 0) completedCount.toFloat() / totalCount.toFloat() else 0f,
+                    height = 6.dp
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (hasRunningOrQueued) {
+                        OutlinedButton(
+                            onClick = onPauseAll,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, colors.cardBorder),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.height(36.dp)
+                        ) {
+                            Icon(Icons.Default.Pause, null, tint = colors.textPrimary, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(strings.pauseAll, color = colors.textPrimary, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    if (hasPausedOrFailed) {
+                        Surface(
+                            onClick = onResumeRemaining,
+                            shape = RoundedCornerShape(12.dp),
+                            color = colors.emerald
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(Icons.Default.PlayArrow, null, tint = colors.onEmerald, modifier = Modifier.size(16.dp))
+                                Text(
+                                    text = strings.resumeRemaining,
+                                    color = colors.onEmerald,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                )
                             }
                         }
-                        if (hasPausedOrFailed) {
-                            Button(onClick = onResumeRemaining) {
-                                Icon(Icons.Default.PlayArrow, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(strings.resumeRemaining)
-                            }
-                        }
-                        if (completedCount > 0) {
-                            TextButton(onClick = onClearCompleted) {
-                                Text(strings.clearFinished)
-                            }
+                    }
+                    if (completedCount > 0) {
+                        TextButton(
+                            onClick = onClearCompleted,
+                            modifier = Modifier.height(36.dp)
+                        ) {
+                            Text(
+                                text = strings.clearFinished,
+                                color = colors.textMuted,
+                                style = MaterialTheme.typography.labelMedium
+                            )
                         }
                     }
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = filterTab == 0,
-                    onClick = { filterTab = 0 },
-                    label = { Text("${strings.queueFilterAll} ($totalCount)") }
-                )
-                FilterChip(
-                    selected = filterTab == 1,
-                    onClick = { filterTab = 1 },
-                    label = { Text("${strings.queueFilterRemaining} ($remainingCount)") }
-                )
-                FilterChip(
-                    selected = filterTab == 2,
-                    onClick = { filterTab = 2 },
-                    label = { Text("${strings.queueFilterCompleted} ($completedCount)") }
-                )
-            }
+            // Full-width Segmented Filter Bar
+            RahabiSegmentedControl(
+                options = listOf(
+                    "${strings.queueFilterAll} ($totalCount)",
+                    "${strings.queueFilterRemaining} ($remainingCount)",
+                    "${strings.queueFilterCompleted} ($completedCount)"
+                ),
+                selectedIndex = filterTab,
+                onSelect = { filterTab = it }
+            )
         }
 
         if (orderedTasks.isEmpty()) {
@@ -824,24 +1210,18 @@ private fun QueueTabContent(
                     .fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(24.dp)
-                ) {
-                    Icon(Icons.Default.Queue, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
-                    Text(strings.queueEmptyTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(
-                        text = strings.queueEmptyDesc,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                EmptyStateView(
+                    icon = Icons.Default.Queue,
+                    title = strings.queueEmptyTitle,
+                    subtitle = strings.queueEmptyDesc,
+                    ctaText = if (tasks.isEmpty()) strings.backToDownload else null,
+                    onCtaClick = if (tasks.isEmpty()) onGoToDownload else null
+                )
             }
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(orderedTasks, key = { it.id }) { task ->
                     QueueTaskCard(
@@ -855,60 +1235,68 @@ private fun QueueTabContent(
             }
         }
 
-        // Collapsible Live Console Logs Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(16.dp)
-        ) {
-            Column(modifier = Modifier.padding(12.dp)) {
+        // Expandable Live Console Drawer docked cleanly above floating nav
+        RahabiCard(contentPadding = 12.dp) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { logsExpanded = !logsExpanded },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Terminal, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.width(8.dp))
-                        Text(strings.liveLogs, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (logs.isNotEmpty()) {
-                            IconButton(
-                                onClick = {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    cm?.setPrimaryClip(ClipData.newPlainText("yt-dlp logs", logs.joinToString("\n")))
-                                }
-                            ) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = strings.copyLogs, modifier = Modifier.size(18.dp))
-                            }
-                            TextButton(onClick = onClearLogs) { Text(strings.clearLogs) }
-                        }
-                        IconButton(onClick = { logsExpanded = !logsExpanded }) {
-                            Icon(
-                                imageVector = if (logsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                contentDescription = "Toggle logs"
-                            )
-                        }
-                    }
+                    Icon(Icons.Default.Terminal, null, tint = colors.emerald, modifier = Modifier.size(17.dp))
+                    Text(
+                        text = strings.liveLogs,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colors.textPrimary
+                    )
                 }
-
-                AnimatedVisibility(visible = logsExpanded) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 70.dp, max = 180.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(10.dp)
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        Text(
-                            text = if (logs.isEmpty()) strings.logsEmpty else logs.joinToString("\n"),
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            lineHeight = 16.sp
-                        )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (logsExpanded && logs.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("yt-dlp logs", logs.joinToString("\n")))
+                            },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(Icons.Default.ContentCopy, strings.copyLogs, tint = colors.textMuted, modifier = Modifier.size(16.dp))
+                        }
+                        TextButton(onClick = onClearLogs, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                            Text(strings.clearLogs, color = colors.textMuted, style = MaterialTheme.typography.labelMedium)
+                        }
                     }
+                    Icon(
+                        imageVector = if (logsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = "Toggle logs",
+                        tint = colors.textMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = logsExpanded) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 64.dp, max = 160.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.background)
+                        .border(1.dp, colors.cardBorder, RoundedCornerShape(12.dp))
+                        .padding(10.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = if (logs.isEmpty()) strings.logsEmpty else logs.joinToString("\n"),
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        color = colors.textMuted
+                    )
                 }
             }
         }
@@ -924,6 +1312,7 @@ private fun QueueTaskCard(
     onCancel: () -> Unit
 ) {
     val context = LocalContext.current
+    val colors = MaterialTheme.rahabiColors
     val statusText = when (task.status) {
         TaskStatus.QUEUED -> strings.statusQueued
         TaskStatus.PREPARING -> strings.statusPreparing
@@ -935,151 +1324,134 @@ private fun QueueTaskCard(
         TaskStatus.CANCELLED -> strings.statusCancelled
     }
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(16.dp)
+    RahabiCard(
+        borderColor = when {
+            task.status == TaskStatus.FAILED -> colors.destructive.copy(alpha = 0.45f)
+            task.status == TaskStatus.COMPLETED -> colors.emeraldBorder
+            else -> colors.cardBorder
+        },
+        contentPadding = 12.dp
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
+            // Compact 68x50 Thumbnail
+            Box(
+                modifier = Modifier
+                    .width(68.dp)
+                    .height(50.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.elevatedSurface)
             ) {
                 if (!task.thumbnailUrl.isNullOrBlank()) {
                     AsyncImage(
                         model = task.thumbnailUrl,
                         contentDescription = task.title,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .width(84.dp)
-                            .height(52.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                    )
-                }
-
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = task.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val estStr = YtDlpEngine.formatBytes(task.estimatedBytes)
-                    val playlistPos = if (task.playlistTotal > 0 && task.playlistIndex > 0) {
-                        "${task.playlistIndex}/${task.playlistTotal}"
-                    } else null
-                    val meta = listOfNotNull(
-                        playlistPos,
-                        task.qualityLabel.takeIf { it.isNotBlank() },
-                        estStr.takeIf { it.isNotBlank() },
-                        statusText
-                    ).joinToString(" · ")
-                    Text(
-                        text = meta,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = when (task.status) {
-                            TaskStatus.COMPLETED -> MaterialTheme.colorScheme.primary
-                            TaskStatus.FAILED -> MaterialTheme.colorScheme.error
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                    if (!task.playlistTitle.isNullOrBlank()) {
-                        Text(
-                            text = task.playlistTitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-
-            if (task.isRunning || task.status == TaskStatus.PAUSED || task.status == TaskStatus.COMPLETED) {
-                val pct = task.progress.toInt().coerceIn(0, 100)
-                if (task.status == TaskStatus.PREPARING || (task.status == TaskStatus.DOWNLOADING && task.progress <= 0f)) {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(7.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                        modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    LinearProgressIndicator(
-                        progress = { (task.progress / 100f).coerceIn(0f, 1f) },
+                    Icon(
+                        imageVector = Icons.Default.Download,
+                        contentDescription = null,
+                        tint = colors.emerald,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(7.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                    )
-                }
-
-                val metrics = buildList {
-                    add("$pct%")
-                    if (task.sizeText.isNotBlank()) add(task.sizeText)
-                    if (task.speedText.isNotBlank()) add(task.speedText)
-                    if (task.etaSeconds > 0 && task.isRunning) add("${task.etaSeconds}s")
-                }.joinToString(" · ")
-
-                if (metrics.isNotBlank()) {
-                    Text(
-                        text = metrics,
-                        fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary
+                            .size(22.dp)
+                            .align(Alignment.Center)
                     )
                 }
             }
 
-            task.errorMessage?.let { err ->
+            // Content Column
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
                 Text(
-                    text = err,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    text = task.title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = colors.textPrimary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
 
-            task.savedFileName?.let { file ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Default.CheckCircle, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                val playlistPos = if (task.playlistTotal > 0 && task.playlistIndex > 0) {
+                    "${task.playlistIndex}/${task.playlistTotal}"
+                } else null
+                val pct = task.progress.toInt().coerceIn(0, 100)
+                val estStr = YtDlpEngine.formatBytes(task.estimatedBytes)
+
+                val metaParts = buildList {
+                    playlistPos?.let { add(it) }
+                    if (task.qualityLabel.isNotBlank()) add(task.qualityLabel)
+                    if (task.isRunning && task.speedText.isNotBlank()) add(task.speedText)
+                    if (task.isRunning || task.status == TaskStatus.PAUSED) {
+                        if (task.sizeText.isNotBlank()) add(task.sizeText) else if (estStr.isNotEmpty()) add(estStr)
+                        if (pct > 0) add("$pct%") else add(statusText)
+                    } else {
+                        if (estStr.isNotEmpty()) add(estStr)
+                        add(statusText)
+                    }
+                }
+                Text(
+                    text = metaParts.joinToString(" · "),
+                    style = TabularNumberStyle.copy(fontSize = 11.sp),
+                    color = when (task.status) {
+                        TaskStatus.COMPLETED -> colors.emerald
+                        TaskStatus.FAILED -> colors.destructive
+                        TaskStatus.DOWNLOADING -> colors.cyanGlow
+                        else -> colors.textMuted
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                task.errorMessage?.let { err ->
                     Text(
-                        text = "${strings.savedFolderHint}: $file",
+                        text = err,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = colors.destructive,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Compact Circular Icon Buttons on End
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 if (task.isRunning) {
-                    OutlinedButton(onClick = onPause) {
-                        Icon(Icons.Default.Pause, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(strings.pause)
-                    }
+                    CircularIconAction(
+                        icon = Icons.Default.Pause,
+                        contentDescription = strings.pause,
+                        tint = colors.textPrimary,
+                        containerColor = colors.elevatedSurface,
+                        borderColor = colors.cardBorder,
+                        onClick = onPause
+                    )
                 } else if (task.status == TaskStatus.PAUSED || task.status == TaskStatus.FAILED) {
-                    Button(onClick = onResume) {
-                        Icon(
-                            imageVector = if (task.status == TaskStatus.FAILED) Icons.Default.Refresh else Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (task.status == TaskStatus.FAILED) strings.retry else strings.resume)
-                    }
+                    CircularIconAction(
+                        icon = if (task.status == TaskStatus.FAILED) Icons.Default.Refresh else Icons.Default.PlayArrow,
+                        contentDescription = if (task.status == TaskStatus.FAILED) strings.retry else strings.resume,
+                        tint = colors.onEmerald,
+                        containerColor = colors.emerald,
+                        borderColor = colors.emerald,
+                        onClick = onResume
+                    )
                 }
 
                 if (task.status == TaskStatus.COMPLETED && !task.savedUriString.isNullOrBlank()) {
                     val mime = task.savedMimeType ?: "video/mp4"
-                    OutlinedButton(
+                    CircularIconAction(
+                        icon = Icons.Default.PlayArrow,
+                        contentDescription = strings.openFile,
+                        tint = colors.onEmerald,
+                        containerColor = colors.emerald,
+                        borderColor = colors.emerald,
                         onClick = {
                             val viewIntent = Intent(Intent.ACTION_VIEW).apply {
                                 setDataAndType(Uri.parse(task.savedUriString), mime)
@@ -1087,12 +1459,13 @@ private fun QueueTaskCard(
                             }
                             runCatching { context.startActivity(viewIntent) }
                         }
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(strings.openFile)
-                    }
-                    OutlinedButton(
+                    )
+                    CircularIconAction(
+                        icon = Icons.Default.Share,
+                        contentDescription = strings.shareFile,
+                        tint = colors.textPrimary,
+                        containerColor = colors.elevatedSurface,
+                        borderColor = colors.cardBorder,
                         onClick = {
                             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = mime
@@ -1101,19 +1474,27 @@ private fun QueueTaskCard(
                             }
                             runCatching { context.startActivity(Intent.createChooser(shareIntent, task.title)) }
                         }
-                    ) {
-                        Icon(Icons.Default.Share, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(strings.shareFile)
-                    }
+                    )
                 } else if (task.status != TaskStatus.COMPLETED) {
-                    TextButton(onClick = onCancel) {
-                        Icon(Icons.Default.Close, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(strings.cancel)
-                    }
+                    CircularIconAction(
+                        icon = Icons.Default.Close,
+                        contentDescription = strings.cancel,
+                        tint = colors.destructive,
+                        containerColor = colors.destructive.copy(alpha = 0.10f),
+                        borderColor = colors.destructive.copy(alpha = 0.35f),
+                        onClick = onCancel
+                    )
                 }
             }
+        }
+
+        if (task.isRunning || task.status == TaskStatus.PAUSED || task.status == TaskStatus.COMPLETED) {
+            val isIndeterminate = task.status == TaskStatus.PREPARING ||
+                (task.status == TaskStatus.DOWNLOADING && task.progress <= 0f)
+            EmeraldProgressBar(
+                progress = if (isIndeterminate) null else (task.progress / 100f).coerceIn(0f, 1f),
+                height = 4.dp
+            )
         }
     }
 }
@@ -1122,116 +1503,343 @@ private fun QueueTaskCard(
 private fun LibraryTabContent(
     strings: AppStrings,
     history: List<HistoryEntry>,
-    onRemove: (String) -> Unit
+    onRemove: (String) -> Unit,
+    onGoToDownload: () -> Unit
 ) {
     val context = LocalContext.current
-    val dateFormatter = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
+    val colors = MaterialTheme.rahabiColors
+    var searchQuery by remember { mutableStateOf("") }
+    var filterTab by remember { mutableIntStateOf(0) } // 0: All, 1: Videos, 2: Audio
+
+    val totalBytes = remember(history) { history.sumOf { it.fileSizeBytes.coerceAtLeast(0L) } }
+    val filtered = remember(history, searchQuery, filterTab) {
+        val q = searchQuery.trim().lowercase()
+        history.filter { item ->
+            val isAudio = item.mode == DownloadMode.AUDIO_MP3 || item.mimeType.startsWith("audio/")
+            val catOk = when (filterTab) {
+                1 -> !isAudio
+                2 -> isAudio
+                else -> true
+            }
+            val searchOk = q.isEmpty() ||
+                item.title.lowercase().contains(q) ||
+                item.qualityLabel.lowercase().contains(q)
+            catOk && searchOk
+        }
+    }
 
     if (history.isEmpty()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(32.dp),
+                .padding(bottom = 96.dp),
             contentAlignment = Alignment.Center
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Default.VideoLibrary, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
-                Text(strings.historyEmptyTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text(
-                    text = strings.historyEmptyDesc,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            EmptyStateView(
+                icon = Icons.Default.VideoLibrary,
+                title = strings.historyEmptyTitle,
+                subtitle = strings.historyEmptyDesc,
+                ctaText = strings.goToDownload,
+                onCtaClick = onGoToDownload
+            )
         }
         return
     }
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 94.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        items(history, key = { it.id }) { item ->
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (!item.thumbnailUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = item.thumbnailUrl,
-                                contentDescription = item.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .width(80.dp)
-                                    .height(50.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = item.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            val subtitle = listOfNotNull(
-                                item.qualityLabel.takeIf { it.isNotBlank() },
-                                dateFormatter.format(Date(item.timestampMillis))
-                            ).joinToString(" · ")
-                            Text(
-                                text = subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+        // Search Box
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = {
+                Text(
+                    text = strings.searchLibraryPlaceholder,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            leadingIcon = {
+                Icon(Icons.Default.Search, null, tint = colors.textMuted, modifier = Modifier.size(19.dp))
+            },
+            trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { searchQuery = "" }) {
+                        Icon(Icons.Default.Clear, null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
                     }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = colors.emerald,
+                unfocusedBorderColor = colors.cardBorder,
+                focusedContainerColor = colors.surface,
+                unfocusedContainerColor = colors.surface,
+                cursorColor = colors.emerald
+            )
+        )
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-                                    setDataAndType(Uri.parse(item.uriString), item.mimeType)
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
-                                runCatching { context.startActivity(viewIntent) }
+        // Filter + Storage Pill
+        RahabiSegmentedControl(
+            options = listOf(strings.libraryFilterAll, strings.libraryFilterVideos, strings.libraryFilterAudio),
+            selectedIndex = filterTab,
+            onSelect = { filterTab = it }
+        )
+
+        val totalSizeStr = YtDlpEngine.formatBytes(totalBytes)
+        val storageText = if (totalSizeStr.isNotEmpty()) {
+            "${strings.savedFolderHint} · $totalSizeStr"
+        } else {
+            "${strings.savedFolderHint} · ${history.size}"
+        }
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = colors.elevatedSurface,
+            border = BorderStroke(1.dp, colors.cardBorder)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Default.FolderOpen, null, tint = colors.emerald, modifier = Modifier.size(16.dp))
+                Text(
+                    text = storageText,
+                    style = TabularNumberStyle.copy(fontSize = 11.sp),
+                    color = colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = strings.noSearchResults,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textMuted
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(filtered, key = { it.id }) { item ->
+                    LibraryMediaCard(
+                        strings = strings,
+                        item = item,
+                        onOpen = {
+                            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(Uri.parse(item.uriString), item.mimeType)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(strings.openFile)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = item.mimeType
-                                    putExtra(Intent.EXTRA_STREAM, Uri.parse(item.uriString))
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
-                                runCatching { context.startActivity(Intent.createChooser(shareIntent, item.title)) }
+                            runCatching { context.startActivity(viewIntent) }
+                        },
+                        onShare = {
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = item.mimeType
+                                putExtra(Intent.EXTRA_STREAM, Uri.parse(item.uriString))
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
-                        ) {
-                            Icon(Icons.Default.Share, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(strings.shareFile)
-                        }
-                        Spacer(Modifier.weight(1f))
-                        IconButton(onClick = { onRemove(item.id) }) {
-                            Icon(Icons.Default.DeleteOutline, contentDescription = strings.deleteItem)
-                        }
+                            runCatching { context.startActivity(Intent.createChooser(shareIntent, item.title)) }
+                        },
+                        onOpenFolder = {
+                            val folderIntent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(MediaStore.Downloads.EXTERNAL_CONTENT_URI, "resource/folder")
+                            }
+                            val fallbackIntent = Intent(Intent.ACTION_VIEW).apply {
+                                data = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                            }
+                            runCatching { context.startActivity(folderIntent) }
+                                .onFailure { runCatching { context.startActivity(fallbackIntent) } }
+                        },
+                        onRemove = { onRemove(item.id) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryMediaCard(
+    strings: AppStrings,
+    item: HistoryEntry,
+    onOpen: () -> Unit,
+    onShare: () -> Unit,
+    onOpenFolder: () -> Unit,
+    onRemove: () -> Unit
+) {
+    val colors = MaterialTheme.rahabiColors
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    RahabiCard(contentPadding = 12.dp) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpen),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(78.dp)
+                    .height(54.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.elevatedSurface)
+            ) {
+                if (!item.thumbnailUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = item.thumbnailUrl,
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (item.mode == DownloadMode.AUDIO_MP3) {
+                            Icons.Default.AudioFile
+                        } else {
+                            Icons.Default.PlayArrow
+                        },
+                        contentDescription = null,
+                        tint = colors.emerald,
+                        modifier = Modifier
+                            .size(24.dp)
+                            .align(Alignment.Center)
+                    )
+                }
+                val dur = YtDlpEngine.formatDuration(item.durationSeconds)
+                if (dur.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(4.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(Color.Black.copy(alpha = 0.78f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            text = dur,
+                            color = Color.White,
+                            style = TabularNumberStyle.copy(fontSize = 10.sp)
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = colors.textPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                val sizeText = YtDlpEngine.formatBytes(item.fileSizeBytes)
+                val sub = listOfNotNull(
+                    item.qualityLabel.takeIf { it.isNotBlank() },
+                    sizeText.takeIf { it.isNotBlank() }
+                ).joinToString(" · ")
+                if (sub.isNotBlank()) {
+                    Text(
+                        text = sub,
+                        style = TabularNumberStyle.copy(fontSize = 11.sp),
+                        color = colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = colors.emeraldTint
+                ) {
+                    Text(
+                        text = strings.downloadedBadge,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.emerald,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                CircularIconAction(
+                    icon = Icons.Default.PlayArrow,
+                    contentDescription = strings.openFile,
+                    tint = colors.onEmerald,
+                    containerColor = colors.emerald,
+                    borderColor = colors.emerald,
+                    size = 38.dp,
+                    iconSize = 20.dp,
+                    onClick = onOpen
+                )
+
+                Box {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "More",
+                            tint = colors.textMuted,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                        containerColor = colors.elevatedSurface
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(strings.shareFile, color = colors.textPrimary) },
+                            leadingIcon = { Icon(Icons.Default.Share, null, tint = colors.emerald) },
+                            onClick = {
+                                menuExpanded = false
+                                onShare()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(strings.openFolder, color = colors.textPrimary) },
+                            leadingIcon = { Icon(Icons.Default.FolderOpen, null, tint = colors.emerald) },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenFolder()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(strings.deleteItem, color = colors.destructive) },
+                            leadingIcon = { Icon(Icons.Default.DeleteOutline, null, tint = colors.destructive) },
+                            onClick = {
+                                menuExpanded = false
+                                onRemove()
+                            }
+                        )
                     }
                 }
             }

@@ -7,9 +7,11 @@ import com.rahabi.ytdownloader.data.SettingsRepository
 import com.rahabi.ytdownloader.engine.YtDlpEngine
 import com.rahabi.ytdownloader.model.AppLanguage
 import com.rahabi.ytdownloader.model.AppSettings
+import com.rahabi.ytdownloader.model.AudioBitrate
 import com.rahabi.ytdownloader.model.DownloadMode
 import com.rahabi.ytdownloader.model.DownloadTask
 import com.rahabi.ytdownloader.model.HistoryEntry
+import com.rahabi.ytdownloader.model.PlaylistEntryItem
 import com.rahabi.ytdownloader.model.PlaylistSummary
 import com.rahabi.ytdownloader.model.QualityOption
 import com.rahabi.ytdownloader.model.QualityPreset
@@ -58,6 +60,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isExpandingPlaylist = MutableStateFlow(false)
     val isExpandingPlaylist: StateFlow<Boolean> = _isExpandingPlaylist.asStateFlow()
 
+    private val _playlistEntries = MutableStateFlow<List<PlaylistEntryItem>>(emptyList())
+    val playlistEntries: StateFlow<List<PlaylistEntryItem>> = _playlistEntries.asStateFlow()
+
+    private val _selectedPlaylistIds = MutableStateFlow<Set<String>>(emptySet())
+    val selectedPlaylistIds: StateFlow<Set<String>> = _selectedPlaylistIds.asStateFlow()
+
     private val _previewError = MutableStateFlow<String?>(null)
     val previewError: StateFlow<String?> = _previewError.asStateFlow()
 
@@ -99,6 +107,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             previewJob?.cancel()
             _preview.value = null
             _selectedOptionId.value = null
+            _playlistEntries.value = emptyList()
+            _selectedPlaylistIds.value = emptySet()
             _previewError.value = null
             _isLoadingPreview.value = false
             _isLoadingSizes.value = false
@@ -135,6 +145,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (isPlaylistTarget) {
             _preview.value = null
             _selectedOptionId.value = null
+            _playlistEntries.value = emptyList()
+            _selectedPlaylistIds.value = emptySet()
             _isLoadingPreview.value = true
             _isLoadingSizes.value = false
 
@@ -142,6 +154,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 runCatching {
                     YtDlpEngine.fetchPlaylistEntries(getApplication(), extracted)
                 }.onSuccess { pl ->
+                    _playlistEntries.value = pl.entries
+                    _selectedPlaylistIds.value = pl.entries.map { it.id }.toSet()
                     _preview.value = VideoPreview(
                         url = extracted,
                         title = pl.title,
@@ -223,6 +237,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setQuality(quality: QualityPreset) {
         updateSettings { it.copy(defaultQuality = quality) }
+        val info = _preview.value ?: return
+        if (_settings.value.defaultMode != DownloadMode.AUDIO_MP3 && info.options.isNotEmpty()) {
+            _selectedOptionId.value = pickDefaultOption(info, _settings.value)?.id
+        }
+    }
+
+    fun setAudioBitrate(bitrate: AudioBitrate) {
+        updateSettings { it.copy(audioBitrate = bitrate) }
+    }
+
+    fun togglePlaylistEntry(entryId: String) {
+        _selectedPlaylistIds.update { current ->
+            if (entryId in current) current - entryId else current + entryId
+        }
+    }
+
+    fun selectAllPlaylistEntries() {
+        _selectedPlaylistIds.value = _playlistEntries.value.map { it.id }.toSet()
+    }
+
+    fun deselectAllPlaylistEntries() {
+        _selectedPlaylistIds.value = emptySet()
     }
 
     fun setIncludeSubtitles(enabled: Boolean) {
@@ -258,7 +294,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val fallbackLabel = when {
-            effectiveMode == DownloadMode.AUDIO_MP3 -> "MP3"
+            effectiveMode == DownloadMode.AUDIO_MP3 -> "MP3 · ${currentSettings.audioBitrate.label}"
+            currentSettings.defaultQuality == QualityPreset.ULTRA_4K -> "4K"
             currentSettings.defaultQuality == QualityPreset.COMPATIBLE_1080 -> "1080p"
             currentSettings.defaultQuality == QualityPreset.BEST -> "Best"
             else -> "720p"
@@ -292,6 +329,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             quality = currentSettings.defaultQuality,
                             customFormatSelector = chosenOption?.takeUnless { it.isAudioOnly }?.formatSelector,
                             qualityLabel = chosenOption?.label ?: fallbackLabel,
+                            audioBitrate = currentSettings.audioBitrate,
+                            durationSeconds = currentPreview?.durationSeconds ?: 0L,
                             includeSubtitles = currentSettings.includeSubtitles,
                             estimatedBytes = chosenOption?.estimatedBytes,
                             status = TaskStatus.QUEUED,
@@ -319,6 +358,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             quality = currentSettings.defaultQuality,
             customFormatSelector = chosenOption?.takeUnless { it.isAudioOnly }?.formatSelector,
             qualityLabel = chosenOption?.label ?: fallbackLabel,
+            audioBitrate = currentSettings.audioBitrate,
+            durationSeconds = currentPreview?.durationSeconds ?: 0L,
             includeSubtitles = currentSettings.includeSubtitles,
             estimatedBytes = chosenOption?.estimatedBytes,
             status = TaskStatus.QUEUED,
@@ -338,8 +379,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         fallbackLabel: String,
         strings: AppStrings
     ) {
-        val total = summary.entries.size
-        val tasksToAdd = summary.entries.mapIndexed { idx, entry ->
+        val selectedIds = _selectedPlaylistIds.value
+        val filteredEntries = if (_playlistEntries.value.isNotEmpty() && selectedIds.isNotEmpty()) {
+            val matching = summary.entries.filter { it.id in selectedIds }
+            if (matching.isNotEmpty()) matching else summary.entries
+        } else {
+            summary.entries
+        }
+        val total = filteredEntries.size
+        val tasksToAdd = filteredEntries.mapIndexed { idx, entry ->
             DownloadTask(
                 id = "task_${UUID.randomUUID()}",
                 url = entry.url,
@@ -348,6 +396,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 mode = DownloadMode.SINGLE_VIDEO,
                 quality = currentSettings.defaultQuality,
                 qualityLabel = fallbackLabel,
+                audioBitrate = currentSettings.audioBitrate,
                 includeSubtitles = currentSettings.includeSubtitles,
                 playlistTitle = summary.title,
                 playlistIndex = idx + 1,
@@ -458,6 +507,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val videoOpts = info.options.filterNot { it.isAudioOnly }
         return when (settings.defaultQuality) {
+            QualityPreset.ULTRA_4K -> videoOpts.firstOrNull { (it.height ?: 9999) <= 2160 } ?: videoOpts.firstOrNull()
             QualityPreset.BEST -> videoOpts.firstOrNull()
             QualityPreset.COMPATIBLE_1080 -> videoOpts.firstOrNull { (it.height ?: 9999) <= 1080 } ?: videoOpts.firstOrNull()
             QualityPreset.DATA_SAVER_720 -> videoOpts.firstOrNull { (it.height ?: 9999) <= 720 } ?: videoOpts.firstOrNull()

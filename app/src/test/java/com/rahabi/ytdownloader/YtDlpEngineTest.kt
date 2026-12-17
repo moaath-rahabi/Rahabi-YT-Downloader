@@ -1,6 +1,7 @@
 package com.rahabi.ytdownloader
 
 import com.rahabi.ytdownloader.engine.YtDlpEngine
+import com.rahabi.ytdownloader.model.AudioBitrate
 import com.rahabi.ytdownloader.model.DownloadMode
 import com.rahabi.ytdownloader.model.QualityPreset
 import com.rahabi.ytdownloader.model.VideoPreview
@@ -220,5 +221,26 @@ class YtDlpEngineTest {
         assertTrue(args.any { it.first == "--yes-playlist" })
         assertTrue(args.any { it.first == "--ignore-errors" })
         assertTrue(args.any { it.first == "--download-archive" && it.second == "/tmp/downloaded_archive.txt" })
+    }
+
+    @Test
+    fun buildRequestArgs_ultra4kAndAudioBitrate_applyExpectedFlags() {
+        val args4k = YtDlpEngine.buildRequestArgs(
+            outputTemplate = "/tmp/%(title)s.%(ext)s",
+            mode = DownloadMode.SINGLE_VIDEO,
+            quality = QualityPreset.ULTRA_4K,
+            includeSubtitles = false
+        )
+        assertTrue(args4k.any { it.first == "-f" && (it.second?.contains("2160") == true) })
+        assertTrue(args4k.any { it.first == "--merge-output-format" && it.second == "mp4" })
+
+        val argsMp3 = YtDlpEngine.buildRequestArgs(
+            outputTemplate = "/tmp/%(title)s.%(ext)s",
+            mode = DownloadMode.AUDIO_MP3,
+            quality = QualityPreset.BEST,
+            includeSubtitles = false,
+            audioBitrate = AudioBitrate.KBPS_192
+        )
+        assertTrue(argsMp3.any { it.first == "--audio-quality" && it.second == "192K" })
     }
 }

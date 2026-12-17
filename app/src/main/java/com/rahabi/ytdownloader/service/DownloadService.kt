@@ -329,7 +329,9 @@ class DownloadService : Service() {
             mode = task.mode,
             timestampMillis = System.currentTimeMillis(),
             thumbnailUrl = task.thumbnailUrl,
-            qualityLabel = task.qualityLabel
+            qualityLabel = task.qualityLabel,
+            fileSizeBytes = item.fileSizeBytes,
+            durationSeconds = task.durationSeconds
         )
         repo.prependHistory(entry)
         DownloadStateHolder.tryEmitHistory(entry)
