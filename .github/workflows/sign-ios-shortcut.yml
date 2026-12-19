@@ -1,4 +1,4 @@
-name: Sign iOS Shortcut
+name: Build iOS Shortcut
 
 on:
   workflow_dispatch:
@@ -6,50 +6,66 @@ on:
     branches:
       - main
     paths:
-      - "ios/build_shortcut.py"
+      - "ios/**"
       - ".github/workflows/sign-ios-shortcut.yml"
 
 permissions:
   contents: write
 
 jobs:
-  sign:
-    runs-on: macos-latest
+  build:
+    runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Generate unsigned shortcut
+      - name: Run iOS unit tests
+        run: |
+          python3 -m unittest discover -s ios/tests -v
+
+      - name: Generate unsigned shortcut (binary plist)
         run: |
           python3 ios/build_shortcut.py --app mini --output Rahabi-Downloader-unsigned.shortcut
+          ls -lh Rahabi-Downloader-unsigned.shortcut
 
-      - name: Sign shortcut with Apple shortcuts CLI
+      - name: Optionally sign via RoutineHub HubSign API
+        env:
+          ROUTINEHUB_API_KEY: ${{ secrets.ROUTINEHUB_API_KEY }}
         run: |
-          which shortcuts
-          shortcuts sign --mode anyone --input Rahabi-Downloader-unsigned.shortcut --output Rahabi-Downloader.shortcut
+          if [ -z "$ROUTINEHUB_API_KEY" ]; then
+            echo "No ROUTINEHUB_API_KEY secret configured; skipping remote signing."
+            echo "To sign on any iCloud-signed macOS machine, run:"
+            echo "  shortcuts sign --mode anyone --input Rahabi-Downloader-unsigned.shortcut --output Rahabi-Downloader.shortcut"
+            exit 0
+          fi
+          python3 -c "import plistlib,sys; d=plistlib.load(open('Rahabi-Downloader-unsigned.shortcut','rb')); plistlib.dump(d, open('Rahabi-Downloader-unsigned.xml','wb'), fmt=plistlib.FMT_XML)"
+          curl -fsSL -X POST "https://routinehub.co/api/v1/sign-shortcut" \
+            -F "shortcut_name=Rahabi Downloader" \
+            -F "api_key=$ROUTINEHUB_API_KEY" \
+            -F "shortcut_file=@Rahabi-Downloader-unsigned.xml;filename=Rahabi Downloader.shortcut" \
+            --output Rahabi-Downloader.shortcut
+          python3 -c "h=open('Rahabi-Downloader.shortcut','rb').read(4); assert h==b'AEA1', f'Unexpected header: {h!r}'; print('HubSign OK (AEA1)')"
 
-      - name: Verify signed shortcut output
-        run: |
-          test -s Rahabi-Downloader.shortcut
-          ls -lh Rahabi-Downloader.shortcut
-          python3 -c "d=open('Rahabi-Downloader.shortcut','rb').read(8); print('Header bytes:', d, d.hex())"
-
-      - name: Upload signed shortcut artifact
+      - name: Upload shortcut artifact(s)
         uses: actions/upload-artifact@v4
         with:
           name: Rahabi-Downloader-iOS-Shortcut
-          path: Rahabi-Downloader.shortcut
+          path: Rahabi-Downloader*.shortcut
 
-      - name: Publish prerelease ios-shortcut asset
+      - name: Publish prerelease ios-shortcut asset(s)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          ASSETS="Rahabi-Downloader-unsigned.shortcut"
+          if [ -s Rahabi-Downloader.shortcut ]; then
+            ASSETS="$ASSETS Rahabi-Downloader.shortcut"
+          fi
           if gh release view ios-shortcut >/dev/null 2>&1; then
-            gh release upload ios-shortcut Rahabi-Downloader.shortcut --clobber
+            gh release upload ios-shortcut $ASSETS --clobber
           else
-            gh release create ios-shortcut Rahabi-Downloader.shortcut \
+            gh release create ios-shortcut $ASSETS \
               --prerelease \
-              --title "Rahabi Downloader for iOS (Signed Apple Shortcut)" \
-              --notes "Officially signed via Apple shortcuts CLI on macOS (mode: anyone). Requires free a-Shell mini from App Store. Marked as prerelease so Android /releases/latest stays unchanged."
+              --title "Rahabi Downloader for iOS (Apple Shortcut)" \
+              --notes "Auto-built binary plist for Apple Shortcuts + free a-Shell mini. Apple requires an iCloud-signed macOS session to run 'shortcuts sign --mode anyone' (or set ROUTINEHUB_API_KEY for optional HubSign). Marked as prerelease so Android /releases/latest stays unchanged."
           fi
