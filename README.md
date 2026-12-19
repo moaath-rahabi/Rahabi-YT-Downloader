@@ -1,26 +1,102 @@
-# Rahabi YT Downloader (Android)
+<div align="center">
+  <img src="app/src/main/res/drawable/brand_logo.png" alt="Rahabi Downloader Logo" width="112" height="112" />
+  <h1>Rahabi Downloader</h1>
+  <p><strong>Free, Open-Source, Ad-Free Multi-Platform Video &amp; Audio Downloader for Android</strong></p>
 
-Native Android app built with **Kotlin + Jetpack Compose** and powered by [`youtubedl-android`](https://github.com/yausername/youtubedl-android) (`yt-dlp` + `FFmpeg`) by **Moaath Rahabi**.
+  <p>
+    <a href="https://github.com/moaath-rahabi/Rahabi-YT-Downloader/releases/latest">
+      <img src="https://img.shields.io/github/v/release/moaath-rahabi/Rahabi-YT-Downloader?style=for-the-badge&color=06d6a0&labelColor=0a0f1e" alt="Latest Release" />
+    </a>
+    <a href="LICENSE">
+      <img src="https://img.shields.io/badge/License-GPL--3.0-3b82f6?style=for-the-badge&labelColor=0a0f1e" alt="License: GPL-3.0" />
+    </a>
+    <img src="https://img.shields.io/badge/Android-8.0%2B-06d6a0?style=for-the-badge&logo=android&logoColor=white&labelColor=0a0f1e" alt="Android 8.0+" />
+    <a href="https://github.com/moaath-rahabi/Rahabi-YT-Downloader/releases">
+      <img src="https://img.shields.io/github/downloads/moaath-rahabi/Rahabi-YT-Downloader/total?style=for-the-badge&color=10b981&labelColor=0a0f1e" alt="GitHub Downloads" />
+    </a>
+  </p>
 
-## Features (v1.1.0)
+  <p>
+    <a href="https://moaath-rahabi.github.io/rahabi-downloader.html">
+      <img src="https://img.shields.io/badge/Official_Download_Page-QR_%26_SHA--256-06d6a0?style=for-the-badge&logo=googlechrome&logoColor=0a0f1e" alt="Official Download Page" />
+    </a>
+    <a href="https://github.com/moaath-rahabi/Rahabi-YT-Downloader/releases/latest">
+      <img src="https://img.shields.io/badge/Download_APK-GitHub_Releases-181717?style=for-the-badge&logo=github&logoColor=white" alt="Download from GitHub Releases" />
+    </a>
+    <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.rahabi.ytdownloader%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fmoaath-rahabi%2FRahabi-YT-Downloader%22%2C%22author%22%3A%22moaath-rahabi%22%2C%22name%22%3A%22Rahabi%20Downloader%22%2C%22preferredApkIndex%22%3A0%2C%22additionalSettings%22%3A%22%7B%5C%22includePrereleases%5C%22%3Afalse%2C%5C%22fallbackToOlderReleases%5C%22%3Atrue%2C%5C%22apkFilterRegEx%5C%22%3A%5C%22arm64%5C%22%7D%22%7D">
+      <img src="https://img.shields.io/badge/Get_it_on-Obtainium-7E57C2?style=for-the-badge&logo=android&logoColor=white" alt="Get it on Obtainium" />
+    </a>
+  </p>
+</div>
 
-- **Official Rahabi Brand Icon** matching the Windows edition
-- **Video Preview & Per-Resolution File Size Picker**: Inspect thumbnail, title, channel, duration, and estimated MB/GB size for each resolution (`2160p`, `1080p`, `720p`, `480p`, `MP3`) before downloading
-- **Pause, Resume & Retry Queue**: Persistent multi-item download queue keeping `.part` progress (`--continue`) so paused or interrupted downloads resume seamlessly
-- **Live Speed, Downloaded Size & ETA** in both the Queue tab and Foreground Notification
-- **3 Modes**: Single Video, Playlist, and Audio MP3 (with `--embed-thumbnail --add-metadata`)
-- **Bilingual UI**: Instant **Arabic (RTL) / English (LTR)** switch + Dark & Light themes
-- **Share from YouTube**: Share any video directly to **Rahabi YT Downloader** to auto-preview sizes
-- **Public Output**: Saves completed media into `Downloads/RahabiYT` via `MediaStore`
-- **Slim ABI Split APKs**: Dedicated `arm64-v8a` APK alongside `universal`
+---
+
+Native Android application built with **Kotlin + Jetpack Compose** and powered locally on-device by [`youtubedl-android`](https://github.com/junkfood02/youtubedl-android) (`yt-dlp` + `FFmpeg`) by **[Moaath Rahabi](https://moaath-rahabi.github.io/)**.
+
+## Download & Automatic Updates
+
+- **Official Download Page (EN / عربي + QR Code + SHA-256):** [moaath-rahabi.github.io/rahabi-downloader.html](https://moaath-rahabi.github.io/rahabi-downloader.html)
+- **GitHub Releases (`arm64-v8a` Signed Release APK):** [Latest Release](https://github.com/moaath-rahabi/Rahabi-YT-Downloader/releases/latest)
+- **Built-in Auto-Updater:** Install once from the official release, then update seamlessly from inside the app (**About → Check for App Update**).
+- **Obtainium Support:** Click **Get it on Obtainium** above (or paste `https://github.com/moaath-rahabi/Rahabi-YT-Downloader` into [Obtainium](https://obtainium.imranr.dev/)) for store-like automatic updates directly from GitHub Releases.
+
+## Supported Platforms
+
+YouTube · Facebook · Instagram · TikTok · X (Twitter) · Reddit · Vimeo · SoundCloud (and 1,000+ extractors supported by `yt-dlp`).
+
+## Key Features (`v1.5.1`)
+
+- **Obsidian & Emerald Tech UI:** Responsive Jetpack Compose design with Dark & Light themes and instant **Arabic (RTL) / English (LTR)** switching.
+- **Instant Preview & Resolution Size Picker:** Inspect video thumbnail, title, channel, duration, and estimated file sizes (`4K / 2160p`, `1080p`, `720p`, `480p`, or `MP3` at `320 / 192 / 128 kbps`) before downloading.
+- **Playlists with Progressive Saving:** Pick specific videos from a playlist, track per-video progress, and open completed files immediately without waiting for the entire playlist.
+- **Pause, Resume & Retry Queue:** Persistent download queue with `--continue` (`.part`) resume support plus live speed, downloaded size, and ETA in both the Queue tab and foreground notification.
+- **Optional On-Device Account Linking (Stories & Private Clips):** Sign in locally inside an isolated `WebView` for Instagram, Facebook, X, or TikTok. Passwords are never read or stored; only session cookies are kept inside the app's private sandbox with automatic `yt-dlp` updates.
+- **Share Sheet Integration:** Share any link from YouTube, Instagram, Facebook, TikTok, or X directly to **Rahabi Downloader**.
+- **Clean Public Storage:** Saves completed media directly to `Downloads/RahabiDownloader` via Android `MediaStore`, with searchable in-app Library playback.
+- **In-App & Engine Auto-Updates:** Checks GitHub Releases for app updates and keeps the bundled `yt-dlp` engine up to date automatically.
+
+## Security, Privacy & Verification
+
+- **Why isn't it on Google Play?** Google Play policies prohibit apps that download media from YouTube (`yt-dlp`) or update themselves outside Play Store. Like other open-source downloaders (*Seal*, *YTDLnis*), Rahabi Downloader is distributed directly via signed GitHub Releases.
+- **Why does Android / Chrome show a warning when downloading the APK?** Android shows a standard *"File might be harmful / Unknown sources"* notice for **any** `.apk` installed outside Google Play.
+- **100% Auditable & Signed:** Every official release is signed with a permanent release keystore and published with its `SHA-256` checksum on GitHub Releases and the [Official Download Page](https://moaath-rahabi.github.io/rahabi-downloader.html).
+- **Zero Ads, Zero Tracking, Zero External Servers:** All video extraction, FFmpeg merging, and optional cookies remain strictly on your device.
 
 ## Build Locally
 
+### Debug Build
 ```powershell
 $env:JAVA_HOME = "C:\Program Files\Java\jdk-21"
 .\gradlew.bat testDebugUnitTest assembleDebug
 ```
 
+### Signed Release Build
+Create a local `keystore.properties` (ignored by Git) in the project root:
+```properties
+storeFile=path/to/your-release.jks
+storePassword=YOUR_STORE_PASSWORD
+keyAlias=YOUR_KEY_ALIAS
+keyPassword=YOUR_KEY_PASSWORD
+```
+Then run:
+```powershell
+.\gradlew.bat testReleaseUnitTest assembleRelease
+```
+
 APK outputs:
-- `app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`
-- `app/build/outputs/apk/debug/app-universal-debug.apk`
+- `app/build/outputs/apk/release/app-arm64-v8a-release.apk` (recommended for modern Android phones)
+- `app/build/outputs/apk/release/app-armeabi-v7a-release.apk`
+- `app/build/outputs/apk/release/app-x86_64-release.apk`
+- `app/build/outputs/apk/release/app-universal-release.apk`
+
+## Open-Source Credits
+
+- [`youtubedl-android`](https://github.com/junkfood02/youtubedl-android) (GPL-3.0)
+- [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) (Unlicense)
+- [`FFmpeg`](https://ffmpeg.org/) (GPL/LGPL)
+
+## License
+
+This project is licensed under the **GNU General Public License v3.0** — see [LICENSE](LICENSE) for full details.
+
+> **Branding Notice:** The source code is free software under GPL-3.0, while the **Rahabi Downloader** name and custom brand artwork remain the property of Moaath Rahabi. Unofficial forks should use a distinct name and icon.
