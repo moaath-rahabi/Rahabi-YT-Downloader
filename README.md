@@ -66,8 +66,10 @@ YouTube · Facebook · Instagram · TikTok · X (Twitter) · Reddit · Vimeo · 
 
 Since Apple App Store Guideline 5.2.3 prohibits third-party video downloaders, Rahabi Downloader supports iPhone and iPad using **Apple Shortcuts** paired with the free App Store app **`a-Shell mini`** (`Python 3` + `FFmpeg` running locally on-device — zero server cost, zero `$99/year` developer fee):
 
-- **Backend Script:** [`ios/rahabi_ios.py`](ios/rahabi_ios.py) (H.264/AAC MP4 compatibility for iOS Photos, MP3/M4A extraction, automatic `yt-dlp` setup, and one-tap self-update from GitHub).
-- **Step-by-Step Shortcut Guide (Arabic + English action names):** [`ios/SHORTCUT_SETUP_GUIDE.md`](ios/SHORTCUT_SETUP_GUIDE.md)
+- **Signed Apple Shortcut (1-Click Import):** [`Rahabi-Downloader.shortcut`](https://github.com/moaath-rahabi/Rahabi-YT-Downloader/releases/download/ios-shortcut/Rahabi-Downloader.shortcut) — officially signed on `macos-latest` via `shortcuts sign --mode anyone` (`.github/workflows/sign-ios-shortcut.yml`, published as prerelease `ios-shortcut` so Android `/releases/latest` stays unchanged).
+- **Shortcut Generator:** [`ios/build_shortcut.py`](ios/build_shortcut.py)
+- **Backend Script:** [`ios/rahabi_ios.py`](ios/rahabi_ios.py) (H.264/AAC MP4 compatibility for iOS Photos, MP3/M4A extraction, automatic `yt-dlp` setup, `shortcuts://` callback, and one-tap self-update from GitHub).
+- **Setup & Usage Guide (Arabic):** [`ios/SHORTCUT_SETUP_GUIDE.md`](ios/SHORTCUT_SETUP_GUIDE.md)
 - **Version Metadata:** [`ios/version.json`](ios/version.json)
 
 ## Build Locally

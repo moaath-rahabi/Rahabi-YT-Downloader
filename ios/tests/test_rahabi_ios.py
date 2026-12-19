@@ -5,10 +5,12 @@ from __future__ import annotations
 import io
 import json
 import os
+import plistlib
 import sys
 import tempfile
 import time
 import unittest
+import urllib.parse
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
@@ -17,6 +19,7 @@ IOS_DIR = Path(__file__).resolve().parent.parent
 if str(IOS_DIR) not in sys.path:
     sys.path.insert(0, str(IOS_DIR))
 
+import build_shortcut  # noqa: E402
 import rahabi_ios  # noqa: E402
 
 
@@ -167,8 +170,43 @@ class TestCleanupAndMain(unittest.TestCase):
         self.assertEqual(code, 0)
         payload = json.loads(buf.getvalue().strip())
         self.assertFalse(payload["ok"])
+        self.assertEqual(payload["status"], "error")
+        self.assertEqual(payload["rahabi_cb"], "1")
         self.assertEqual(payload["mode"], "video_1080")
         self.assertIn("error", payload)
+
+    def test_build_callback_url_encodes_payload(self) -> None:
+        payload = {"ok": True, "status": "ok", "rahabi_cb": "1", "kind": "video", "file": "/a/b/c.mp4"}
+        url = rahabi_ios.build_callback_url("Rahabi Downloader", payload)
+        self.assertTrue(url.startswith("shortcuts://run-shortcut?name=Rahabi%20Downloader&input=text&text="))
+        parsed = urllib.parse.urlparse(url)
+        qs = urllib.parse.parse_qs(parsed.query)
+        self.assertEqual(qs["name"], ["Rahabi Downloader"])
+        self.assertEqual(qs["input"], ["text"])
+        self.assertEqual(json.loads(qs["text"][0]), payload)
+
+    def test_main_callback_mode_invokes_shortcuts_url(self) -> None:
+        captured: list[str] = []
+
+        def fake_invoke(cb_url: str) -> bool:
+            captured.append(cb_url)
+            return True
+
+        buf = io.StringIO()
+        with (
+            mock.patch.object(rahabi_ios, "invoke_callback", side_effect=fake_invoke),
+            redirect_stdout(buf),
+        ):
+            code = rahabi_ios.main(
+                ["--mode", "video_1080", "--url", "invalid", "--callback", "Rahabi Downloader"]
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(len(captured), 1)
+        qs = urllib.parse.parse_qs(urllib.parse.urlparse(captured[0]).query)
+        cb_payload = json.loads(qs["text"][0])
+        self.assertEqual(cb_payload["rahabi_cb"], "1")
+        self.assertEqual(cb_payload["status"], "error")
+        self.assertFalse(cb_payload["ok"])
 
     def test_self_update_rejects_corrupted_script(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -207,6 +245,75 @@ class TestCleanupAndMain(unittest.TestCase):
             self.assertTrue(result["ok"])
             self.assertEqual(result["yt_dlp_version"], "2026.12.01")
             self.assertIn('SCRIPT_VERSION = "1.1.0"', script_path.read_text(encoding="utf-8"))
+
+
+class TestBuildShortcut(unittest.TestCase):
+    def _validate_token_strings(self, obj: object) -> int:
+        checked = 0
+        if isinstance(obj, dict):
+            if obj.get("WFSerializationType") == "WFTextTokenString":
+                val = obj["Value"]
+                text = val["string"]
+                utf16 = text.encode("utf-16-le")
+                for rng, _spec in val.get("attachmentsByRange", {}).items():
+                    self.assertTrue(rng.startswith("{") and rng.endswith("}"), f"Bad range: {rng}")
+                    start_str, len_str = rng[1:-1].split(",")
+                    start = int(start_str.strip())
+                    length = int(len_str.strip())
+                    self.assertEqual(length, 1)
+                    code_unit = int.from_bytes(utf16[start * 2 : (start + 1) * 2], "little")
+                    self.assertEqual(code_unit, 0xFFFC, f"Offset {start} does not point to U+FFFC in {text!r}")
+                    checked += 1
+            for v in obj.values():
+                checked += self._validate_token_strings(v)
+        elif isinstance(obj, list):
+            for item in obj:
+                checked += self._validate_token_strings(item)
+        return checked
+
+    def test_write_shortcut_produces_valid_binary_plist(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_path = Path(tmpdir) / "Rahabi-Downloader-unsigned.shortcut"
+            build_shortcut.write_shortcut(out_path, app_variant="mini")
+            raw = out_path.read_bytes()
+            self.assertTrue(raw.startswith(b"bplist00"), "Expected binary plist header bplist00")
+            wf = plistlib.loads(raw)
+
+        self.assertEqual(wf["WFWorkflowMinimumClientVersion"], 900)
+        self.assertTrue(wf["WFWorkflowHasShortcutInputVariables"])
+        self.assertIn("ActionExtension", wf["WFWorkflowTypes"])
+
+        actions = wf["WFWorkflowActions"]
+        # Validate balanced GroupingIdentifier blocks (mode 0 start matches mode 2 end)
+        groups: dict[str, list[int]] = {}
+        exec_actions = []
+        get_file_actions = []
+        for a in actions:
+            ident = a["WFWorkflowActionIdentifier"]
+            params = a["WFWorkflowActionParameters"]
+            if "GroupingIdentifier" in params:
+                groups.setdefault(params["GroupingIdentifier"], []).append(params["WFControlFlowMode"])
+            if ident == "AsheKube.app.a-Shell-mini.ExecuteCommandIntent":
+                exec_actions.append(params)
+            if ident == "AsheKube.app.a-Shell-mini.GetFileIntent":
+                get_file_actions.append(params)
+
+        self.assertGreaterEqual(len(groups), 5)
+        for gid, modes in groups.items():
+            self.assertEqual(modes[0], 0, f"Group {gid} must start with mode 0")
+            self.assertEqual(modes[-1], 2, f"Group {gid} must end with mode 2")
+            self.assertEqual(modes.count(0), 1, f"Group {gid} must have exactly one start")
+            self.assertEqual(modes.count(2), 1, f"Group {gid} must have exactly one end")
+
+        # Validate verified a-Shell mini intents
+        self.assertEqual(len(exec_actions), 1)
+        self.assertEqual(exec_actions[0]["openWindow"], "open")
+        self.assertEqual(len(get_file_actions), 1)
+        self.assertTrue(get_file_actions[0]["errorIfNotFound"])
+
+        # Validate UTF-16 token string offsets
+        attachments_checked = self._validate_token_strings(wf)
+        self.assertGreaterEqual(attachments_checked, 5)
 
 
 if __name__ == "__main__":

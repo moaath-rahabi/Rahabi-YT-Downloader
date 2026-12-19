@@ -1,106 +1,58 @@
-# دليل إنشاء ومشاركة اختصار Rahabi Downloader للآيفون (`Apple Shortcuts + a-Shell mini`)
+# تثبيت اختصار Rahabi Downloader للآيفون (`Apple Shortcuts + a-Shell mini`)
 
-هذا الدليل يوضح لك خطوة بخطوة كيف تبني اختصار **Rahabi Downloader** الرسمي على جهاز **iPhone** (مرة واحدة فقط خلال ~5 دقائق)، ثم تنسخ رابط **iCloud** الخاص به لتضعه في صفحة التحميل وتشاركه مع أي مستخدم آيفون مجاناً بدون سيرفر وبدون App Store.
-
-> **لماذا هذا التصميم ذكي؟**  
-> الاختصار نفسه خفيف وثابت (قشرة/Launcher)، وكل منطق التحميل والتوافق مع ألبوم الصور موجود داخل سكربت [`rahabi_ios.py`](rahabi_ios.py) على GitHub — يعني أي تحسين أو إصلاح مستقبلي تضيفه على GitHub يصل لجميع مستخدمي الآيفون بضغطة زر **«تحديث المحرك والسكربت»** دون إعادة تثبيت الاختصار!
+أسهل وأسرع طريقة لتشغيل **Rahabi Downloader** على الآيفون هي تحميل ملف الاختصار **`Rahabi-Downloader.shortcut` الموقّع رسمياً من أبل** (عبر GitHub Actions `macos-latest` بأمر `shortcuts sign --mode anyone`) — **بدون بناء أي خطوة يدوياً!**
 
 ---
 
-## 1. المتطلبات (مرة واحدة على الآيفون)
+## الطريقة السريعة (الموصى بها — بضغطة واحدة)
 
-1. حمّل تطبيق **`a-Shell mini`** المجاني من App Store (حجمه أقل من 250 MB ويحتوي جاهزاً على `Python 3` و`FFmpeg`).
-2. تطبيق **`الاختصارات` (`Shortcuts`)** المثبّت أصلاً على الآيفون.
+### 1. المتطلب الوحيد (مرة واحدة)
+حمّل تطبيق **`a-Shell mini`** المجاني من App Store (يحتوي جاهزاً على `Python 3` و`FFmpeg`).
 
----
+### 2. إضافة الاختصار الموقّع
+1. افتح رابط التحميل المباشر من **Safari** على الآيفون:  
+   **https://github.com/moaath-rahabi/Rahabi-YT-Downloader/releases/download/ios-shortcut/Rahabi-Downloader.shortcut**
+2. اضغط **تنزيل (Download)**.
+3. افتح تطبيق **الملفات (Files)** ← مجلد **Downloads** ← اضغط على ملف **`Rahabi-Downloader.shortcut`**.
+4. سيُفتح تلقائياً داخل تطبيق **Shortcuts** ← اضغط **«إضافة اختصار / Add Shortcut»**.
 
-## 2. خطوات بناء الاختصار داخل Apple Shortcuts (~12 إجراء فقط)
+### 3. الاستخدام اليومي
+- من أي تطبيق (YouTube · Instagram · TikTok · Facebook · X):  
+  **مشاركة (`Share`) ← `Rahabi Downloader`** ← اختر الجودة (فيديو `1080p` / `720p` / `4K` / صوت `MP3` / أو `تحديث المحرك والسكربت`).
+- سيفتح `a-Shell mini` مؤقتاً أثناء التحميل (في أول مرة فقط سيثبّت `yt-dlp` تلقائياً)، وبعد الانتهاء يعود تلقائياً للاختصار ويحفظ الفيديو في **ألبوم الصور (`Photos`)** أو الصوت في **الملفات (`Files`)**!
 
-افتح تطبيق **Shortcuts** واضغط **`+`** لإنشاء اختصار جديد وسمّهِ **`Rahabi Downloader`**.
-
-### الخطوة 1: تفعيل الظهور في قائمة المشاركة (Share Sheet)
-- اضغط أيقونة **`i` (التفاصيل / Details)** بالأسفل:
-  - فعّل خيار **Show in Share Sheet** (إظهار في ورقة المشاركة).
-  - من أنواع المدخلات (**Accepts**)، فعّل فقط: **URLs** و**Safari web pages** و**Text**.
-
-### الخطوة 2: التقاط الرابط (من المشاركة أو من الحافظة)
-1. أضف إجراء **If** (إذا):
-   - الشرط: `Shortcut Input` → `has any value` (له أي قيمة).
-   - بداخل `If`: أضف **Set Variable** (تعيين متغير) باسم **`URL`** = `Shortcut Input`.
-   - بداخل `Otherwise` (وإلا):
-     - أضف **Get Clipboard** (إحضار الحافظة).
-     - أضف **Set Variable** باسم **`URL`** = `Clipboard`.
-   - بعد `End If`.
-
-### الخطوة 3: قائمة اختيار الجودة أو التحديث
-2. أضف إجراء **Choose from Menu** (اختر من قائمة) بعنوان **`Rahabi Downloader — اختر الجودة:`** بالخيارات الـ 5 التالية:
-   - `فيديو 1080p (متوافق مع الصور)` → ضع بداخله **Set Variable** باسم **`Mode`** = نص `video_1080`
-   - `فيديو 720p (سريع وخفيف)` → **Set Variable** باسم **`Mode`** = نص `video_720`
-   - `أعلى جودة (حتى 4K)` → **Set Variable** باسم **`Mode`** = نص `video_best`
-   - `صوت MP3` → **Set Variable** باسم **`Mode`** = نص `audio_mp3`
-   - `تحديث المحرك والسكربت` → **Set Variable** باسم **`Mode`** = نص `update`
-
-*(يمكنك أيضاً إضافة خيار `صوت M4A` مع `Mode = audio_m4a` إذا رغبت).*
-
-### الخطوة 4: تشغيل المحرك داخل `a-Shell mini`
-3. بعد `End Menu`، أضف إجراء **`a-Shell mini → Execute Command`** (تنفيذ أمر):
-   - **الأمر (Command):**
-     ```sh
-     cd ~/Documents
-     [ -f rahabi_ios.py ] || curl -fsSL https://raw.githubusercontent.com/moaath-rahabi/Rahabi-YT-Downloader/main/ios/rahabi_ios.py -o rahabi_ios.py
-     python3 rahabi_ios.py --mode "[Mode]" --url "[URL]" --json
-     ```
-     *(استبدل `[Mode]` و`[URL]` باختيار المتغيرين من شريط المتغيرات بالأسفل، مع إبقاء علامات التنصيص `"` حولهما).*
-   - **إعداد مهم داخل الإجراء:** افتح السهم الصغير داخل إجراء `Execute Command` واجعل **Open Window** على **`Always`** (أو `Yes`) لضمان بقاء `a-Shell mini` نشطاً أثناء تحميل الفيديوهات الطويلة دون أن يوقفه نظام iOS.
-
-> **ملاحظة:** في أول تشغيل، إذا لم يكن `yt-dlp` مثبّتاً بعد، سيقوم السكربت بتثبيته تلقائياً عبر `pip` دون أن يحتاج المستخدم لكتابة أي أمر!
-
-### الخطوة 5: قراءة نتيجة JSON والتعامل مع الأخطاء
-4. أضف إجراء **Get Dictionary from Input** (إحضار قاموس من الإدخال) على مخرجات **`Execute Command`**.
-5. أضف **Get Dictionary Value** (إحضار قيمة القاموس) للمفتاح **`ok`** من `Dictionary`.
-6. أضف **If** (`Dictionary Value` `is` `false` أو `0` أو `does not equal` `true` — *ملاحظة: في Shortcuts الأفضل استخدام **Get Dictionary Value** للمفتاح `ok` واختيار **`As Boolean`** أو مقارنته مع `0` / `false`*):
-   - أضف **Get Dictionary Value** للمفتاح **`error`** من `Dictionary`.
-   - أضف **Show Alert** (إظهار تنبيه) يعرض قيمة `error` (مع تعطيل Cancel).
-   - أضف **Stop Shortcut** (إيقاف الاختصار).
-   - `End If`.
-
-### الخطوة 6: إنهاء وضع التحديث
-7. أضف **If** (`Mode` `is` `update`):
-   - أضف **Get Dictionary Value** للمفتاح **`message`** من `Dictionary`.
-   - أضف **Show Notification** (إظهار إشعار) يعرض `message`.
-   - أضف **Stop Shortcut**.
-   - `End If`.
-
-### الخطوة 7: جلب الملف وحفظه في «الصور» أو «الملفات»
-8. أضف **Get Dictionary Value** للمفتاح **`file`** من `Dictionary`.
-9. أضف إجراء **`a-Shell mini → Get File`** واجعل المسار هو قيمة **`file`** (مثل `rahabi_out/...`).
-10. أضف **Get Dictionary Value** للمفتاح **`kind`** من `Dictionary`.
-11. أضف **If** (`kind` `is` `video`):
-    - أضف **Save to Photo Album** (حفظ في ألبوم الصور) ← `File` إلى ألبوم **`Recents`** (الأحدث).
-    - أضف **Show Notification**: `تم حفظ الفيديو في ألبوم الصور بنجاح!`.
-    - بداخل **Otherwise** (صوت MP3/M4A):
-      - أضف **Save File** (حفظ الملف) ← `File` مع تفعيل **Ask Where to Save** (أو مجلد `On My iPhone/Downloads`).
-      - أضف **Show Notification**: `تم حفظ الملف الصوتي بنجاح!`.
-    - `End If`.
+### 4. (اختياري) إصدار رابط `iCloud` لمشاركته بضغطة في الموقع
+بعد تجربة الاختصار والتأكد أنه يعمل على الآيفون:
+- افتح تطبيق **Shortcuts** ← اضغط مطوّلاً على **`Rahabi Downloader`** ← **مشاركة (`Share`)** ← **نسخ رابط `iCloud` (`Copy iCloud Link`)**.
+- أضف الرابط في حقل `shortcut_icloud_url` داخل [`ios/version.json`](version.json) وفي صفحة التحميل `rahabi-downloader.html`.
 
 ---
 
-## 3. تخصيص الأيقونة ومشاركة رابط `iCloud` للجميع
+## كيف يعمل الاختصار؟ (الآلية التقنية)
 
-1. اضغط على أيقونة الاختصار بجانب الاسم واختر لوناً أخضر زمردياً مع رمز السهم للأسفل (`Arrow Down`).
-2. يمكنك إضافة الاختصار للشاشة الرئيسية عبر: **`i` ← Add to Home Screen** واختيار صورة أيقونة **Rahabi Downloader** من صفحة التحميل.
-3. للحصول على رابط المشاركة العام لكل مستخدمي الآيفون:
-   - اضغط زر **المشاركة (Share)** أسفل الاختصار.
-   - اختر **Copy iCloud Link** (نسخ رابط iCloud).
-   - ستحصل على رابط بصيغة `https://www.icloud.com/shortcuts/...`
-4. ضع هذا الرابط داخل:
-   - حقل `shortcut_icloud_url` في [`ios/version.json`](version.json).
-   - صفحة التحميل `rahabi-downloader.html` (تحت قسم **«لمستخدمي iPhone»**).
+الاختصار المبني تلقائياً عبر [`ios/build_shortcut.py`](build_shortcut.py) يعمل بنظام **تمريرتين (`Callback Loop`)** مثل `SW-DLT`:
+1. **التمريرة الأولى:** يلتقط الرابط (من `Share Sheet` أو `Clipboard`) ← يعرض قائمة الجودة بالعربية ← يشغّل [`ios/rahabi_ios.py`](rahabi_ios.py) داخل `a-Shell mini` مع `--callback "Rahabi Downloader"`.
+2. **التمريرة الثانية (بعد اكتمال التحميل):** يفتح السكربت رابط `shortcuts://run-shortcut?name=Rahabi%20Downloader&input=text&text=<JSON>` تلقائياً، فيجلب الاختصار الملف عبر `Get File` ويحفظه في **الصور** (للفيديو) أو **الملفات** (للصوت)، أو يعرض رسالة الخطأ/التحديث بالعربية.
+
+> **تحديثات فورية:** أي تحسين تضيفه في [`ios/rahabi_ios.py`](rahabi_ios.py) على GitHub يصل لكل مستخدمي الآيفون بضغطة واحدة من خيار **«تحديث المحرك والسكربت»** دون إعادة تحميل ملف الاختصار.
 
 ---
 
-## 4. نصائح إضافية (اختيارية)
+## البناء والتوقيع محلياً (للمطورين)
 
-- **الترجمة العربية/الإنجليزية:** أضف `--subtitles` إلى أمر `python3 rahabi_ios.py` في الخطوة 4 لتحميل ودمج الترجمة تلقائياً في الفيديوهات.
-- **الفيديوهات الخاصة أو ستوري Instagram / Facebook:** إذا صدّرت ملف كوكيز بصيغة Netscape باسم `rahabi_cookies.txt` ووضعته داخل مجلد **`On My iPhone → a-Shell mini`** (`~/Documents/rahabi_cookies.txt`)، سيتعرف عليه السكربت تلقائياً ويستخدمه محلياً بدون أي خادم خارجي.
-- **صيانة المساحة:** ينظف السكربت تلقائياً الملفات القديمة داخل `~/Documents/rahabi_out/` ويحتفظ بآخر 3 ملفات فقط.
+لتوليد ملف `.shortcut` غير موقّع على أي جهاز (Windows / Linux / macOS):
+```bash
+python3 ios/build_shortcut.py --app mini --output Rahabi-Downloader-unsigned.shortcut
+```
+وللتوقيع الرسمي على macOS (أو تلقائياً عبر GitHub Actions [`.github/workflows/sign-ios-shortcut.yml`](../.github/workflows/sign-ios-shortcut.yml)):
+```bash
+shortcuts sign --mode anyone --input Rahabi-Downloader-unsigned.shortcut --output Rahabi-Downloader.shortcut
+```
+
+---
+
+## نصائح إضافية (اختيارية)
+
+- **الستوري أو الفيديوهات الخاصة:** ضع ملف كوكيز Netscape باسم `rahabi_cookies.txt` داخل مجلد **`On My iPhone → a-Shell mini`** (`~/Documents/rahabi_cookies.txt`) وسيتعرف عليه السكربت تلقائياً محلياً.
+- **صيانة المساحة:** يحتفظ السكربت تلقائياً بآخر 3 ملفات فقط داخل `~/Documents/rahabi_out/`.
+- **توليد الاختصار يدوياً (بديل احتياطي):** يمكنك دائماً الاطلاع على الإجراءات الكاملة داخل [`ios/build_shortcut.py`](build_shortcut.py) أو استبدال `a-Shell mini` بـ `a-Shell` الكامل بتمرير `--app full`.

@@ -1,7 +1,8 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "min_ashell": "a-Shell mini",
   "script_url": "https://raw.githubusercontent.com/moaath-rahabi/Rahabi-YT-Downloader/main/ios/rahabi_ios.py",
+  "signed_shortcut_url": "https://github.com/moaath-rahabi/Rahabi-YT-Downloader/releases/download/ios-shortcut/Rahabi-Downloader.shortcut",
   "shortcut_icloud_url": "",
   "updated_at": "2026-12-19"
 }

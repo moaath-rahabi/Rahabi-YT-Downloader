@@ -6,6 +6,7 @@ locally inside a-Shell mini on iOS/iPadOS via Apple Shortcuts "Execute Command".
 
 Usage examples:
     python3 rahabi_ios.py --mode video_1080 --url "https://youtu.be/..." --json
+    python3 rahabi_ios.py --mode video_1080 --url "https://youtu.be/..." --callback "Rahabi Downloader"
     python3 rahabi_ios.py --mode audio_mp3 --url "https://..." --json
     python3 rahabi_ios.py --mode update --json
     python3 rahabi_ios.py --mode setup --json
@@ -26,7 +27,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-SCRIPT_VERSION = "1.0.0"
+SCRIPT_VERSION = "1.1.0"
 RAW_SCRIPT_URL = (
     "https://raw.githubusercontent.com/moaath-rahabi/Rahabi-YT-Downloader/main/ios/rahabi_ios.py"
 )
@@ -500,6 +501,48 @@ def _find_downloaded_file(stdout_text: str, out_dir: Path, before_files: set[str
     return None
 
 
+def build_callback_url(shortcut_name: str, payload: Dict[str, Any]) -> str:
+    """Build an Apple Shortcuts callback URL passing JSON payload as text input."""
+    encoded_name = urllib.parse.quote(shortcut_name)
+    encoded_text = urllib.parse.quote(json.dumps(payload, ensure_ascii=False))
+    return f"shortcuts://run-shortcut?name={encoded_name}&input=text&text={encoded_text}"
+
+
+def invoke_callback(callback_url: str) -> bool:
+    """Open the Shortcuts callback URL inside a-Shell / a-Shell mini."""
+    try:
+        res = subprocess.run("open " + callback_url, check=False)
+        return res.returncode == 0
+    except FileNotFoundError:
+        try:
+            res = subprocess.run(["open", callback_url], check=False)
+            return res.returncode == 0
+        except Exception:
+            return False
+    except Exception:
+        return False
+
+
+def _enrich_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Ensure every payload contains ASCII status and rahabi_cb marker for Shortcuts."""
+    enriched = dict(payload)
+    enriched["rahabi_cb"] = "1"
+    if "status" not in enriched:
+        if enriched.get("ok"):
+            enriched["status"] = "updated" if enriched.get("mode") in ("update", "setup") else "ok"
+        else:
+            enriched["status"] = "error"
+    return enriched
+
+
+def _resolve_default_out_dir() -> Path:
+    """Use ~/Documents/rahabi_out when ~/Documents exists (iOS a-Shell mini), else cwd/rahabi_out."""
+    docs_dir = Path.home() / "Documents"
+    if docs_dir.is_dir():
+        return docs_dir / OUT_DIR_NAME
+    return Path.cwd() / OUT_DIR_NAME
+
+
 def _run_download(args: argparse.Namespace, quiet: bool) -> Dict[str, Any]:
     url = extract_url(args.url)
     if not url:
@@ -530,7 +573,7 @@ def _run_download(args: argparse.Namespace, quiet: bool) -> Dict[str, Any]:
         }
 
     cwd = Path.cwd()
-    out_dir = Path(args.out_dir).expanduser() if args.out_dir else (cwd / OUT_DIR_NAME)
+    out_dir = Path(args.out_dir).expanduser() if args.out_dir else _resolve_default_out_dir()
     out_dir.mkdir(parents=True, exist_ok=True)
     cleanup_old_files(out_dir, max_keep=3)
     before_files = {p.name for p in out_dir.iterdir() if p.is_file()}
@@ -598,14 +641,17 @@ def _run_download(args: argparse.Namespace, quiet: bool) -> Dict[str, Any]:
         final_file = _ensure_ios_compatible_video(final_file, quiet=quiet)
 
     size_mb = round(final_file.stat().st_size / (1024 * 1024), 2)
+    abs_file = str(final_file.resolve())
     rel_file = _relative_output_path(final_file, cwd)
     kind = "audio" if args.mode in AUDIO_MODES else "video"
 
     return {
         "ok": True,
+        "status": "ok",
         "mode": args.mode,
         "kind": kind,
-        "file": rel_file,
+        "file": abs_file,
+        "rel_file": rel_file,
         "filename": final_file.name,
         "platform": platform,
         "size_mb": size_mb,
@@ -645,6 +691,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help=f"Optional output directory override (defaults to ./{OUT_DIR_NAME}).",
     )
     parser.add_argument(
+        "--callback",
+        default=None,
+        help="Optional Apple Shortcut name to reopen with the JSON result via shortcuts:// callback.",
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         help="Print a single JSON object to stdout for Apple Shortcuts parsing.",
@@ -679,6 +730,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         payload = self_update(Path(__file__).resolve(), quiet=False)
     else:
         payload = _run_download(args, quiet=False)
+
+    payload = _enrich_payload(payload)
+
+    if args.callback:
+        if payload.get("ok"):
+            if "filename" in payload:
+                print(f"[Rahabi] Done: {payload['filename']} ({payload.get('size_mb', 0)} MB)", flush=True)
+            else:
+                print(f"[Rahabi] {payload.get('message', 'OK')}", flush=True)
+        else:
+            print(f"[Rahabi] Error: {payload.get('error', 'Unknown error')}", flush=True)
+        invoke_callback(build_callback_url(args.callback, payload))
+        return 0
 
     if as_json:
         print(json.dumps(payload, ensure_ascii=False), flush=True)

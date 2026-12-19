@@ -1,0 +1,55 @@
+name: Sign iOS Shortcut
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "ios/build_shortcut.py"
+      - ".github/workflows/sign-ios-shortcut.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  sign:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate unsigned shortcut
+        run: |
+          python3 ios/build_shortcut.py --app mini --output Rahabi-Downloader-unsigned.shortcut
+
+      - name: Sign shortcut with Apple shortcuts CLI
+        run: |
+          which shortcuts
+          shortcuts sign --mode anyone --input Rahabi-Downloader-unsigned.shortcut --output Rahabi-Downloader.shortcut
+
+      - name: Verify signed shortcut output
+        run: |
+          test -s Rahabi-Downloader.shortcut
+          ls -lh Rahabi-Downloader.shortcut
+          python3 -c "d=open('Rahabi-Downloader.shortcut','rb').read(8); print('Header bytes:', d, d.hex())"
+
+      - name: Upload signed shortcut artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rahabi-Downloader-iOS-Shortcut
+          path: Rahabi-Downloader.shortcut
+
+      - name: Publish prerelease ios-shortcut asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view ios-shortcut >/dev/null 2>&1; then
+            gh release upload ios-shortcut Rahabi-Downloader.shortcut --clobber
+          else
+            gh release create ios-shortcut Rahabi-Downloader.shortcut \
+              --prerelease \
+              --title "Rahabi Downloader for iOS (Signed Apple Shortcut)" \
+              --notes "Officially signed via Apple shortcuts CLI on macOS (mode: anyone). Requires free a-Shell mini from App Store. Marked as prerelease so Android /releases/latest stays unchanged."
+          fi
