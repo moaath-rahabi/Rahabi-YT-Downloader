@@ -62,6 +62,14 @@ YouTube · Facebook · Instagram · TikTok · X (Twitter) · Reddit · Vimeo · 
 - **100% Auditable & Signed:** Every official release is signed with a permanent release keystore and published with its `SHA-256` checksum on GitHub Releases and the [Official Download Page](https://moaath-rahabi.github.io/rahabi-downloader.html).
 - **Zero Ads, Zero Tracking, Zero External Servers:** All video extraction, FFmpeg merging, and optional cookies remain strictly on your device.
 
+## iPhone / iOS Edition (Apple Shortcuts + a-Shell mini)
+
+Since Apple App Store Guideline 5.2.3 prohibits third-party video downloaders, Rahabi Downloader supports iPhone and iPad using **Apple Shortcuts** paired with the free App Store app **`a-Shell mini`** (`Python 3` + `FFmpeg` running locally on-device — zero server cost, zero `$99/year` developer fee):
+
+- **Backend Script:** [`ios/rahabi_ios.py`](ios/rahabi_ios.py) (H.264/AAC MP4 compatibility for iOS Photos, MP3/M4A extraction, automatic `yt-dlp` setup, and one-tap self-update from GitHub).
+- **Step-by-Step Shortcut Guide (Arabic + English action names):** [`ios/SHORTCUT_SETUP_GUIDE.md`](ios/SHORTCUT_SETUP_GUIDE.md)
+- **Version Metadata:** [`ios/version.json`](ios/version.json)
+
 ## Build Locally
 
 ### Debug Build
