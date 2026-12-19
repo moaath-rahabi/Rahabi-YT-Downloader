@@ -11,6 +11,7 @@ import com.rahabi.ytdownloader.model.MediaPlatform
 import com.rahabi.ytdownloader.model.QualityPreset
 import com.rahabi.ytdownloader.model.SocialAccountPlatform
 import com.rahabi.ytdownloader.model.TaskStatus
+import com.rahabi.ytdownloader.model.WhatsAppSource
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -93,6 +94,53 @@ class SettingsRepository(context: Context) {
 
     fun saveLastEngineUpdateMs(timestampMs: Long) {
         prefs.edit().putLong(KEY_LAST_ENGINE_UPDATE_MS, timestampMs).apply()
+    }
+
+    fun loadWhatsAppTreeUri(source: WhatsAppSource): String? =
+        prefs.getString("${KEY_WA_TREE_URI_PREFIX}${source.id}", null)?.takeIf { it.isNotBlank() }
+
+    fun saveWhatsAppTreeUri(source: WhatsAppSource, uriString: String?) {
+        prefs.edit().apply {
+            if (uriString.isNullOrBlank()) {
+                remove("${KEY_WA_TREE_URI_PREFIX}${source.id}")
+            } else {
+                putString("${KEY_WA_TREE_URI_PREFIX}${source.id}", uriString)
+            }
+        }.apply()
+    }
+
+    fun loadSavedStatusIds(): Set<String> {
+        val raw = prefs.getString(KEY_WA_SAVED_IDS, null) ?: return emptySet()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i)
+                    if (v.isNotBlank()) add(v)
+                }
+            }
+        }.getOrDefault(emptySet())
+    }
+
+    fun markStatusSaved(statusId: String) {
+        if (statusId.isBlank()) return
+        synchronized(waSavedLock) {
+            val raw = prefs.getString(KEY_WA_SAVED_IDS, null)
+            val ordered = mutableListOf<String>()
+            if (raw != null) {
+                runCatching {
+                    val arr = JSONArray(raw)
+                    for (i in 0 until arr.length()) {
+                        val v = arr.optString(i)
+                        if (v.isNotBlank() && v != statusId) ordered.add(v)
+                    }
+                }
+            }
+            ordered.add(0, statusId)
+            val out = JSONArray()
+            ordered.take(MAX_WA_SAVED_IDS).forEach { out.put(it) }
+            prefs.edit().putString(KEY_WA_SAVED_IDS, out.toString()).apply()
+        }
     }
 
     fun loadHistory(): List<HistoryEntry> {
@@ -268,8 +316,12 @@ class SettingsRepository(context: Context) {
         private const val KEY_TASKS = "download_queue_tasks"
         private const val KEY_LAST_UPDATE_CHECK_MS = "last_app_update_check_ms"
         private const val KEY_LAST_ENGINE_UPDATE_MS = "last_ytdlp_engine_update_ms"
+        private const val KEY_WA_TREE_URI_PREFIX = "wa_tree_uri_"
+        private const val KEY_WA_SAVED_IDS = "wa_saved_status_ids"
         private const val MAX_HISTORY_ITEMS = 200
         private const val MAX_QUEUE_ITEMS = 200
+        private const val MAX_WA_SAVED_IDS = 500
         private val historyLock = Any()
+        private val waSavedLock = Any()
     }
 }

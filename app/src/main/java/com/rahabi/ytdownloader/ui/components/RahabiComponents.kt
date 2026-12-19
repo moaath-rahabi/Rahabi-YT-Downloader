@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
@@ -403,7 +404,8 @@ fun RahabiTopBar(
 @Composable
 fun FloatingGlassBottomBar(
     selectedTab: Int,
-    labels: Triple<String, String, String>,
+    labels: List<String>,
+    statusCount: Int = 0,
     activeQueueCount: Int,
     hasFailedTasks: Boolean,
     libraryCount: Int,
@@ -422,7 +424,7 @@ fun FloatingGlassBottomBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 600.dp)
-                .padding(horizontal = 16.dp, vertical = if (compact) 8.dp else 10.dp)
+                .padding(horizontal = 12.dp, vertical = if (compact) 8.dp else 10.dp)
                 .shadow(
                     elevation = 18.dp,
                     shape = RoundedCornerShape(28.dp),
@@ -435,14 +437,14 @@ fun FloatingGlassBottomBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = if (compact) 6.dp else 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(horizontal = 6.dp, vertical = if (compact) 6.dp else 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 BottomNavPillItem(
                     selected = selectedTab == 0,
                     icon = Icons.Default.Download,
-                    label = labels.first,
+                    label = labels.getOrElse(0) { "Download" },
                     badgeCount = 0,
                     badgeIsError = false,
                     compact = compact,
@@ -451,22 +453,32 @@ fun FloatingGlassBottomBar(
                 )
                 BottomNavPillItem(
                     selected = selectedTab == 1,
-                    icon = Icons.Default.Queue,
-                    label = labels.second,
-                    badgeCount = activeQueueCount,
-                    badgeIsError = hasFailedTasks,
+                    icon = Icons.Default.AutoStories,
+                    label = labels.getOrElse(1) { "Status" },
+                    badgeCount = statusCount,
+                    badgeIsError = false,
                     compact = compact,
                     onClick = { onSelectTab(1) },
                     modifier = Modifier.weight(1f)
                 )
                 BottomNavPillItem(
                     selected = selectedTab == 2,
+                    icon = Icons.Default.Queue,
+                    label = labels.getOrElse(2) { "Queue" },
+                    badgeCount = activeQueueCount,
+                    badgeIsError = hasFailedTasks,
+                    compact = compact,
+                    onClick = { onSelectTab(2) },
+                    modifier = Modifier.weight(1f)
+                )
+                BottomNavPillItem(
+                    selected = selectedTab == 3,
                     icon = Icons.Default.VideoLibrary,
-                    label = labels.third,
+                    label = labels.getOrElse(3) { "Library" },
                     badgeCount = libraryCount,
                     badgeIsError = false,
                     compact = compact,
-                    onClick = { onSelectTab(2) },
+                    onClick = { onSelectTab(3) },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -502,7 +514,7 @@ private fun BottomNavPillItem(
             .clip(RoundedCornerShape(22.dp))
             .background(capsuleBg)
             .clickable(onClick = onClick)
-            .padding(vertical = if (compact) 6.dp else 8.dp, horizontal = 4.dp),
+            .padding(vertical = if (compact) 6.dp else 8.dp, horizontal = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
@@ -512,8 +524,8 @@ private fun BottomNavPillItem(
                 contentDescription = label,
                 tint = contentTint,
                 modifier = Modifier
-                    .padding(horizontal = 10.dp)
-                    .size(21.dp)
+                    .padding(horizontal = 8.dp)
+                    .size(20.dp)
             )
             if (badgeCount > 0) {
                 val badgeBg = if (badgeIsError) colors.destructive else colors.emerald
@@ -522,13 +534,13 @@ private fun BottomNavPillItem(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(badgeBg)
-                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = if (badgeCount > 99) "99+" else "$badgeCount",
                         color = badgeTxt,
-                        style = TabularNumberStyle.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        style = TabularNumberStyle.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
                     )
                 }
             }
@@ -538,7 +550,7 @@ private fun BottomNavPillItem(
             color = contentTint,
             style = MaterialTheme.typography.labelSmall.copy(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                fontSize = 11.sp
+                fontSize = 10.5.sp
             ),
             maxLines = 1,
             softWrap = false,

@@ -44,9 +44,10 @@ Native Android application built with **Kotlin + Jetpack Compose** and powered l
 
 YouTube · Facebook · Instagram · TikTok · X (Twitter) · Reddit · Vimeo · SoundCloud (and 1,000+ extractors supported by `yt-dlp`).
 
-## Key Features (`v1.5.1`)
+## Key Features (`v1.6.0`)
 
-- **Obsidian & Emerald Tech UI:** Responsive Jetpack Compose design with Dark & Light themes and instant **Arabic (RTL) / English (LTR)** switching.
+- **WhatsApp & WhatsApp Business Status Saver:** Read-only access to `.Statuses` via Android's official Storage Access Framework (`ACTION_OPEN_DOCUMENT_TREE`), with Photo/Video filters, real video frame thumbnails, one-tap Save / Save All & Share, and automatic saving into `Pictures/RahabiStatus`, `Movies/RahabiStatus`, and the in-app Library.
+- **Obsidian & Emerald Tech UI:** Responsive Jetpack Compose design with 4-tab floating glass navigation (`Download`, `Status`, `Queue`, `Library`), Dark & Light themes, and instant **Arabic (RTL) / English (LTR)** switching.
 - **Instant Preview & Resolution Size Picker:** Inspect video thumbnail, title, channel, duration, and estimated file sizes (`4K / 2160p`, `1080p`, `720p`, `480p`, or `MP3` at `320 / 192 / 128 kbps`) before downloading.
 - **Playlists with Progressive Saving:** Pick specific videos from a playlist, track per-video progress, and open completed files immediately without waiting for the entire playlist.
 - **Pause, Resume & Retry Queue:** Persistent download queue with `--continue` (`.part`) resume support plus live speed, downloaded size, and ETA in both the Queue tab and foreground notification.

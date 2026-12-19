@@ -1,6 +1,7 @@
 package com.rahabi.ytdownloader.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rahabi.ytdownloader.BuildConfig
@@ -8,6 +9,7 @@ import com.rahabi.ytdownloader.data.SettingsRepository
 import com.rahabi.ytdownloader.engine.AppUpdateInfo
 import com.rahabi.ytdownloader.engine.AppUpdater
 import com.rahabi.ytdownloader.engine.CookieStore
+import com.rahabi.ytdownloader.engine.WhatsAppStatusStore
 import com.rahabi.ytdownloader.engine.YtDlpEngine
 import com.rahabi.ytdownloader.model.AppLanguage
 import com.rahabi.ytdownloader.model.AppSettings
@@ -23,18 +25,40 @@ import com.rahabi.ytdownloader.model.QualityPreset
 import com.rahabi.ytdownloader.model.SocialAccountPlatform
 import com.rahabi.ytdownloader.model.TaskStatus
 import com.rahabi.ytdownloader.model.VideoPreview
+import com.rahabi.ytdownloader.model.WhatsAppSource
+import com.rahabi.ytdownloader.model.WhatsAppStatusFilter
+import com.rahabi.ytdownloader.model.WhatsAppStatusItem
 import com.rahabi.ytdownloader.service.DownloadService
 import com.rahabi.ytdownloader.service.DownloadStateHolder
 import com.yausername.youtubedl_android.YoutubeDL
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+
+data class WhatsAppStatusUiState(
+    val selectedSource: WhatsAppSource = WhatsAppSource.WHATSAPP,
+    val filter: WhatsAppStatusFilter = WhatsAppStatusFilter.ALL,
+    val hasPermission: Boolean = false,
+    val isLoading: Boolean = false,
+    val items: List<WhatsAppStatusItem> = emptyList(),
+    val savingIds: Set<String> = emptySet(),
+    val isSavingAll: Boolean = false
+) {
+    val visibleItems: List<WhatsAppStatusItem>
+        get() = when (filter) {
+            WhatsAppStatusFilter.ALL -> items
+            WhatsAppStatusFilter.IMAGES -> items.filterNot { it.isVideo }
+            WhatsAppStatusFilter.VIDEOS -> items.filter { it.isVideo }
+        }
+}
 
 data class AppUpdateUiState(
     val isChecking: Boolean = false,
@@ -100,6 +124,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _linkedAccounts = MutableStateFlow(CookieStore.getLinkedStatuses(application))
     val linkedAccounts: StateFlow<List<LinkedAccountStatus>> = _linkedAccounts.asStateFlow()
+
+    private val _whatsAppState = MutableStateFlow(
+        WhatsAppStatusUiState(
+            hasPermission = WhatsAppStatusStore.hasValidPermission(
+                application,
+                WhatsAppSource.WHATSAPP,
+                repo
+            )
+        )
+    )
+    val whatsAppState: StateFlow<WhatsAppStatusUiState> = _whatsAppState.asStateFlow()
 
     val tasks: StateFlow<List<DownloadTask>> = DownloadStateHolder.tasks
     val logs: StateFlow<List<String>> = DownloadStateHolder.logs
@@ -716,6 +751,141 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 needsInstallPermission = false,
                 errorMessage = null
             )
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // WhatsApp & WhatsApp Business Status Saver
+    // ------------------------------------------------------------------
+
+    fun selectWhatsAppSource(source: WhatsAppSource) {
+        if (_whatsAppState.value.selectedSource == source) return
+        val hasPerm = WhatsAppStatusStore.hasValidPermission(getApplication(), source, repo)
+        _whatsAppState.update {
+            it.copy(
+                selectedSource = source,
+                hasPermission = hasPerm,
+                items = emptyList(),
+                isLoading = hasPerm
+            )
+        }
+        if (hasPerm) {
+            refreshWhatsAppStatuses()
+        }
+    }
+
+    fun setWhatsAppFilter(filter: WhatsAppStatusFilter) {
+        _whatsAppState.update { it.copy(filter = filter) }
+    }
+
+    fun onWhatsAppFolderPicked(source: WhatsAppSource, treeUri: Uri?) {
+        if (treeUri == null) return
+        val strings = stringsFor(_settings.value.language)
+        val ok = WhatsAppStatusStore.persistTreePermission(getApplication(), source, treeUri, repo)
+        if (!ok) {
+            _bannerMessage.value = strings.waFolderErrorToast
+            return
+        }
+        _whatsAppState.update {
+            it.copy(
+                selectedSource = source,
+                hasPermission = true
+            )
+        }
+        _bannerMessage.value = strings.waFolderConnectedToast
+        refreshWhatsAppStatuses()
+    }
+
+    fun refreshWhatsAppStatuses() {
+        val source = _whatsAppState.value.selectedSource
+        val hasPerm = WhatsAppStatusStore.hasValidPermission(getApplication(), source, repo)
+        if (!hasPerm) {
+            _whatsAppState.update {
+                it.copy(hasPermission = false, isLoading = false, items = emptyList())
+            }
+            return
+        }
+        _whatsAppState.update { it.copy(hasPermission = true, isLoading = true) }
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    WhatsAppStatusStore.loadStatuses(getApplication(), source, repo)
+                }.getOrDefault(emptyList())
+            }
+            if (_whatsAppState.value.selectedSource == source) {
+                _whatsAppState.update { it.copy(isLoading = false, items = loaded) }
+            }
+        }
+    }
+
+    fun saveWhatsAppStatus(item: WhatsAppStatusItem) {
+        if (item.id in _whatsAppState.value.savingIds) return
+        val strings = stringsFor(_settings.value.language)
+        _whatsAppState.update { it.copy(savingIds = it.savingIds + item.id) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { WhatsAppStatusStore.saveStatusToDevice(getApplication(), item, repo) }
+            }
+            result.onSuccess { entry ->
+                _history.update { current ->
+                    if (current.any { it.id == entry.id }) current else listOf(entry) + current
+                }
+                _whatsAppState.update { st ->
+                    st.copy(
+                        savingIds = st.savingIds - item.id,
+                        items = st.items.map { if (it.id == item.id) it.copy(isSaved = true) else it }
+                    )
+                }
+                _bannerMessage.value = strings.waSavedToast
+            }.onFailure { err ->
+                _whatsAppState.update { st -> st.copy(savingIds = st.savingIds - item.id) }
+                _bannerMessage.value = "${strings.waSaveFailedToast} (${err.localizedMessage ?: "error"})"
+            }
+        }
+    }
+
+    fun saveAllVisibleWhatsAppStatuses() {
+        val currentState = _whatsAppState.value
+        if (currentState.isSavingAll) return
+        val pending = currentState.visibleItems.filterNot { it.isSaved }
+        if (pending.isEmpty()) return
+        val strings = stringsFor(_settings.value.language)
+        _whatsAppState.update {
+            it.copy(isSavingAll = true, savingIds = it.savingIds + pending.map { p -> p.id })
+        }
+        viewModelScope.launch {
+            var savedCount = 0
+            val savedNow = mutableSetOf<String>()
+            val newEntries = mutableListOf<HistoryEntry>()
+            withContext(Dispatchers.IO) {
+                pending.forEach { item ->
+                    runCatching {
+                        WhatsAppStatusStore.saveStatusToDevice(getApplication(), item, repo)
+                    }.onSuccess { entry ->
+                        savedCount++
+                        savedNow.add(item.id)
+                        newEntries.add(entry)
+                    }
+                }
+            }
+            if (newEntries.isNotEmpty()) {
+                _history.update { current ->
+                    val existingIds = current.map { it.id }.toSet()
+                    newEntries.filterNot { it.id in existingIds }.reversed() + current
+                }
+            }
+            _whatsAppState.update { st ->
+                st.copy(
+                    isSavingAll = false,
+                    savingIds = st.savingIds - pending.map { it.id }.toSet(),
+                    items = st.items.map { if (it.id in savedNow) it.copy(isSaved = true) else it }
+                )
+            }
+            _bannerMessage.value = if (savedCount > 0) {
+                "${strings.waSaveAllToastPrefix} $savedCount"
+            } else {
+                strings.waSaveFailedToast
+            }
         }
     }
 

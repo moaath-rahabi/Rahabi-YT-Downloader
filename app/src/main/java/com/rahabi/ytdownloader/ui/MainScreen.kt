@@ -171,6 +171,7 @@ fun MainScreen(viewModel: MainViewModel) {
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val bannerMessage by viewModel.bannerMessage.collectAsStateWithLifecycle()
     val linkedAccounts by viewModel.linkedAccounts.collectAsStateWithLifecycle()
+    val whatsAppState by viewModel.whatsAppState.collectAsStateWithLifecycle()
 
     val colors = MaterialTheme.rahabiColors
     val strings = remember(settings.language) { stringsFor(settings.language) }
@@ -201,6 +202,12 @@ fun MainScreen(viewModel: MainViewModel) {
         if (bannerMessage != null) {
             delay(4000L)
             viewModel.dismissBanner()
+        }
+    }
+
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == 1) {
+            viewModel.refreshWhatsAppStatuses()
         }
     }
 
@@ -250,7 +257,13 @@ fun MainScreen(viewModel: MainViewModel) {
                 bottomBar = {
                     FloatingGlassBottomBar(
                         selectedTab = selectedTab,
-                        labels = Triple(strings.navDownload, strings.navQueue, strings.navLibrary),
+                        labels = listOf(
+                            strings.navDownload,
+                            strings.navStatus,
+                            strings.navQueue,
+                            strings.navLibrary
+                        ),
+                        statusCount = whatsAppState.items.count { !it.isSaved },
                         activeQueueCount = activeQueueCount,
                         hasFailedTasks = hasFailedTasks,
                         libraryCount = history.size,
@@ -330,12 +343,25 @@ fun MainScreen(viewModel: MainViewModel) {
                                     onSubtitlesChange = viewModel::setIncludeSubtitles,
                                     onEnqueue = {
                                         viewModel.enqueueDownload {
-                                            selectedTab = 1
+                                            selectedTab = 2
                                         }
                                     }
                                 )
 
-                                1 -> QueueTabContent(
+                                1 -> WhatsAppStatusTabContent(
+                                    strings = strings,
+                                    state = whatsAppState,
+                                    horizontalPad = horizontalPad,
+                                    bottomContentPadding = bottomContentPadding,
+                                    onSelectSource = viewModel::selectWhatsAppSource,
+                                    onSelectFilter = viewModel::setWhatsAppFilter,
+                                    onFolderPicked = viewModel::onWhatsAppFolderPicked,
+                                    onRefresh = viewModel::refreshWhatsAppStatuses,
+                                    onSaveItem = viewModel::saveWhatsAppStatus,
+                                    onSaveAll = viewModel::saveAllVisibleWhatsAppStatuses
+                                )
+
+                                2 -> QueueTabContent(
                                     strings = strings,
                                     tasks = tasks,
                                     logs = logs,

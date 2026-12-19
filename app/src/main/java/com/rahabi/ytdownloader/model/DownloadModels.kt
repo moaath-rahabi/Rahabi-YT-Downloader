@@ -214,3 +214,41 @@ data class HistoryEntry(
     val fileSizeBytes: Long = 0L,
     val durationSeconds: Long = 0L
 )
+
+enum class WhatsAppSource(
+    val id: String,
+    val packageName: String,
+    val mediaRelativePath: String,
+    val legacyRelativePath: String
+) {
+    WHATSAPP(
+        id = "whatsapp",
+        packageName = "com.whatsapp",
+        mediaRelativePath = "Android/media/com.whatsapp/WhatsApp/Media/.Statuses",
+        legacyRelativePath = "WhatsApp/Media/.Statuses"
+    ),
+    WHATSAPP_BUSINESS(
+        id = "whatsapp_business",
+        packageName = "com.whatsapp.w4b",
+        mediaRelativePath = "Android/media/com.whatsapp.w4b/WhatsApp Business/Media/.Statuses",
+        legacyRelativePath = "WhatsApp Business/Media/.Statuses"
+    )
+}
+
+enum class WhatsAppStatusFilter {
+    ALL,
+    IMAGES,
+    VIDEOS
+}
+
+data class WhatsAppStatusItem(
+    val id: String,
+    val source: WhatsAppSource,
+    val fileName: String,
+    val uriString: String,
+    val mimeType: String,
+    val isVideo: Boolean,
+    val sizeBytes: Long,
+    val lastModifiedMs: Long,
+    val isSaved: Boolean = false
+)
