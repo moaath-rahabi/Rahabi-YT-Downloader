@@ -27,7 +27,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-SCRIPT_VERSION = "1.2.0"
+SCRIPT_VERSION = "1.2.1"
 RAW_SCRIPT_URL = (
     "https://raw.githubusercontent.com/moaath-rahabi/Rahabi-YT-Downloader/main/ios/rahabi_ios.py"
 )
@@ -299,6 +299,7 @@ def build_yt_dlp_args(
     subtitles: bool = False,
     cookies_path: Optional[Path] = None,
     extractor_args: Optional[str] = None,
+    out_dir: Optional[Path] = None,
 ) -> List[str]:
     """Build iOS-Photos-compatible yt-dlp CLI arguments (without executable prefix)."""
     args: List[str] = [
@@ -306,13 +307,12 @@ def build_yt_dlp_args(
         "--no-mtime",
         "--no-warnings",
         "--restrict-filenames",
-        "--trim-filenames",
-        "80",
         "--print",
         "after_move:filepath",
-        "-o",
-        out_template,
     ]
+    if out_dir is not None:
+        args.extend(["-P", str(out_dir)])
+    args.extend(["-o", out_template])
 
     if mode in ("video_1080", "video_720"):
         height = 1080 if mode == "video_1080" else 720
@@ -674,7 +674,7 @@ def _run_download(args: argparse.Namespace, quiet: bool) -> Dict[str, Any]:
 
     ffmpeg_available = has_ffmpeg()
     cookies_path = resolve_cookies_path(args.cookies)
-    out_template = str(out_dir / "%(title).55s_%(id)s.%(ext)s")
+    out_template = "%(title).55s_%(id)s.%(ext)s"
     strategies = _get_download_strategies(platform, cookies_path is not None)
 
     _log(f"[Rahabi] Platform: {platform} | Mode: {args.mode} | FFmpeg: {ffmpeg_available}", quiet=quiet)
@@ -692,6 +692,7 @@ def _run_download(args: argparse.Namespace, quiet: bool) -> Dict[str, Any]:
             subtitles=bool(args.subtitles),
             cookies_path=cookies_path,
             extractor_args=ext_args,
+            out_dir=out_dir,
         )
         _log(f"[Rahabi] Downloading via yt-dlp ({yt_info}) [{strategy_name}]...", quiet=quiet)
 

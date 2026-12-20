@@ -162,6 +162,21 @@ class TestBuildYtDlpArgs(unittest.TestCase):
         ig = rahabi_ios._get_download_strategies("Instagram", has_cookies=False)
         self.assertEqual(ig, [("default", None)])
 
+    def test_no_trim_filenames_and_uses_paths_flag_for_long_ios_dir(self) -> None:
+        ios_dir = Path("/private/var/mobile/Containers/Data/Application/55A4EB38-B38B-49B8-A771-51101EF2FFFF/Documents/rahabi_out")
+        args = rahabi_ios.build_yt_dlp_args(
+            mode="video_1080",
+            url="https://www.youtube.com/watch?v=4it-0TFWD20",
+            out_template="%(title).55s_%(id)s.%(ext)s",
+            ffmpeg_available=True,
+            out_dir=ios_dir,
+        )
+        self.assertNotIn("--trim-filenames", args)
+        p_idx = args.index("-P")
+        self.assertEqual(args[p_idx + 1], str(ios_dir))
+        o_idx = args.index("-o")
+        self.assertEqual(args[o_idx + 1], "%(title).55s_%(id)s.%(ext)s")
+
 
 class TestCleanupAndMain(unittest.TestCase):
     def test_cleanup_old_files_keeps_latest_and_ignores_subdirs(self) -> None:
@@ -305,7 +320,7 @@ class TestCleanupAndMain(unittest.TestCase):
 
             self.assertTrue(payload["ok"])
             self.assertEqual(payload["client"], "mediaconnect")
-            self.assertEqual(payload["version"], "1.2.0")
+            self.assertEqual(payload["version"], "1.2.1")
             self.assertEqual(len(calls), 2)
 
     def test_run_download_all_strategies_fail_includes_raw_error(self) -> None:
