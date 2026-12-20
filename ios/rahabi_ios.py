@@ -27,12 +27,19 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-SCRIPT_VERSION = "1.1.0"
+SCRIPT_VERSION = "1.2.0"
 RAW_SCRIPT_URL = (
     "https://raw.githubusercontent.com/moaath-rahabi/Rahabi-YT-Downloader/main/ios/rahabi_ios.py"
 )
 OUT_DIR_NAME = "rahabi_out"
 DEFAULT_COOKIES_NAME = "rahabi_cookies.txt"
+
+YOUTUBE_CLIENT_STRATEGIES: Tuple[Tuple[str, Optional[str]], ...] = (
+    ("tv_embedded", "youtube:player_client=tv_embedded"),
+    ("mediaconnect", "youtube:player_client=mediaconnect"),
+    ("default", None),
+    ("android_vr", "youtube:player_client=android_vr"),
+)
 
 VALID_MODES = (
     "video_1080",
@@ -147,6 +154,63 @@ def _resolve_yt_dlp_cmd() -> Optional[List[str]]:
     return None
 
 
+def _is_apple_darwin() -> bool:
+    """Return True when running on Apple Darwin platforms (iOS/iPadOS/macOS)."""
+    if sys.platform == "darwin":
+        return True
+    try:
+        return hasattr(os, "uname") and os.uname().sysname == "Darwin"
+    except Exception:
+        return False
+
+
+def _ensure_ios_ejs_helpers(force_upgrade: bool = False, quiet: bool = False) -> None:
+    """Best-effort, non-fatal install/upgrade of pure-Python Apple WebKit JS helpers on Darwin."""
+    if not _is_apple_darwin():
+        return
+
+    pkgs: List[str] = []
+    if sys.version_info >= (3, 11):
+        need_ejs = force_upgrade
+        if not need_ejs:
+            try:
+                import yt_dlp_ejs  # type: ignore  # noqa: F401
+            except Exception:
+                need_ejs = True
+        if need_ejs:
+            pkgs.append("yt-dlp-ejs")
+
+    if sys.version_info >= (3, 10):
+        need_jsi = force_upgrade
+        if not need_jsi:
+            try:
+                import yt_dlp_plugins.extractor.webkit_jsi  # type: ignore  # noqa: F401
+            except Exception:
+                need_jsi = True
+        if need_jsi:
+            pkgs.append("yt-dlp-apple-webkit-jsi")
+
+    if not pkgs:
+        return
+
+    _log(f"[Rahabi] Ensuring iOS JS helpers ({', '.join(pkgs)})...", quiet=quiet)
+    try:
+        res = subprocess.run(
+            [sys.executable, "-m", "pip", "install", "-U", "--no-cache-dir", *pkgs],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        if res.returncode != 0:
+            detail = (res.stderr or res.stdout or "").strip().splitlines()
+            tail = detail[-1] if detail else f"exit code {res.returncode}"
+            _log(f"[Rahabi] Optional iOS JS helper install skipped: {tail}", quiet=quiet)
+    except Exception as exc:
+        _log(f"[Rahabi] Optional iOS JS helper install skipped: {exc}", quiet=quiet)
+
+
 def _install_or_upgrade_yt_dlp(quiet: bool = False) -> Tuple[bool, str]:
     """Install or upgrade yt-dlp using pip without polluting stdout."""
     _log("[Rahabi] Updating yt-dlp via pip...", quiet=quiet)
@@ -177,6 +241,7 @@ def _install_or_upgrade_yt_dlp(quiet: bool = False) -> Tuple[bool, str]:
         return False, f"فشل تثبيت أو تحديث yt-dlp / pip failed: {tail}"
 
     version = _get_yt_dlp_version() or "latest"
+    _ensure_ios_ejs_helpers(force_upgrade=True, quiet=quiet)
     return True, version
 
 
@@ -184,6 +249,7 @@ def ensure_yt_dlp(quiet: bool = False) -> Tuple[bool, str]:
     """Ensure yt-dlp is installed, installing it automatically if missing."""
     existing = _get_yt_dlp_version()
     if existing:
+        _ensure_ios_ejs_helpers(force_upgrade=False, quiet=quiet)
         return True, existing
     return _install_or_upgrade_yt_dlp(quiet=quiet)
 
@@ -232,6 +298,7 @@ def build_yt_dlp_args(
     ffmpeg_available: bool,
     subtitles: bool = False,
     cookies_path: Optional[Path] = None,
+    extractor_args: Optional[str] = None,
 ) -> List[str]:
     """Build iOS-Photos-compatible yt-dlp CLI arguments (without executable prefix)."""
     args: List[str] = [
@@ -324,6 +391,9 @@ def build_yt_dlp_args(
         except OSError:
             pass
 
+    if extractor_args:
+        args.extend(["--extractor-args", extractor_args])
+
     args.append(url)
     return args
 
@@ -412,6 +482,30 @@ def _relative_output_path(file_path: Path, base_dir: Path) -> str:
         return file_path.resolve().relative_to(base_dir.resolve()).as_posix()
     except ValueError:
         return f"{OUT_DIR_NAME}/{file_path.name}"
+
+
+def _extract_error_tail(raw_err: str) -> str:
+    """Extract the most informative error line from yt-dlp output (max 260 chars)."""
+    lines = [ln.strip() for ln in raw_err.splitlines() if ln.strip()]
+    if not lines:
+        return "Unknown download error"
+    err_lines = [ln for ln in lines if ln.upper().startswith("ERROR:")]
+    chosen = err_lines[-1] if err_lines else lines[-1]
+    return chosen[:260]
+
+
+def _get_download_strategies(platform: str, has_cookies: bool) -> List[Tuple[str, Optional[str]]]:
+    """Return ordered (strategy_name, extractor_args) fallback strategies for a platform."""
+    if platform != "YouTube":
+        return [("default", None)]
+    if has_cookies:
+        return [
+            ("default", None),
+            ("tv_embedded", "youtube:player_client=tv_embedded"),
+            ("mediaconnect", "youtube:player_client=mediaconnect"),
+            ("android_vr", "youtube:player_client=android_vr"),
+        ]
+    return list(YOUTUBE_CLIENT_STRATEGIES)
 
 
 def _format_error_message(raw_err: str, platform: str) -> str:
@@ -581,59 +675,84 @@ def _run_download(args: argparse.Namespace, quiet: bool) -> Dict[str, Any]:
     ffmpeg_available = has_ffmpeg()
     cookies_path = resolve_cookies_path(args.cookies)
     out_template = str(out_dir / "%(title).55s_%(id)s.%(ext)s")
-    yt_args = build_yt_dlp_args(
-        mode=args.mode,
-        url=url,
-        out_template=out_template,
-        ffmpeg_available=ffmpeg_available,
-        subtitles=bool(args.subtitles),
-        cookies_path=cookies_path,
-    )
+    strategies = _get_download_strategies(platform, cookies_path is not None)
 
     _log(f"[Rahabi] Platform: {platform} | Mode: {args.mode} | FFmpeg: {ffmpeg_available}", quiet=quiet)
-    _log(f"[Rahabi] Downloading via yt-dlp ({yt_info})...", quiet=quiet)
 
-    try:
-        res = subprocess.run(
-            [*yt_cmd, *yt_args],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=600,
-            check=False,
+    final_file: Optional[Path] = None
+    used_strategy = "default"
+    last_err = ""
+
+    for idx, (strategy_name, ext_args) in enumerate(strategies):
+        yt_args = build_yt_dlp_args(
+            mode=args.mode,
+            url=url,
+            out_template=out_template,
+            ffmpeg_available=ffmpeg_available,
+            subtitles=bool(args.subtitles),
+            cookies_path=cookies_path,
+            extractor_args=ext_args,
         )
-    except subprocess.TimeoutExpired:
-        return {
-            "ok": False,
-            "mode": args.mode,
-            "error": "انتهت مهلة التحميل. تأكد من الاتصال وحاول مجدداً. / Download timed out.",
-            "version": SCRIPT_VERSION,
-        }
-    except Exception as exc:
-        return {
-            "ok": False,
-            "mode": args.mode,
-            "error": f"حدث خطأ غير متوقع أثناء التحميل / Unexpected error: {exc}",
-            "version": SCRIPT_VERSION,
-        }
+        _log(f"[Rahabi] Downloading via yt-dlp ({yt_info}) [{strategy_name}]...", quiet=quiet)
 
-    if res.returncode != 0:
-        err_text = (res.stderr or res.stdout or "").strip()
-        return {
-            "ok": False,
-            "mode": args.mode,
-            "platform": platform,
-            "error": _format_error_message(err_text, platform),
-            "version": SCRIPT_VERSION,
-        }
+        try:
+            res = subprocess.run(
+                [*yt_cmd, *yt_args],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=600,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return {
+                "ok": False,
+                "mode": args.mode,
+                "error": "انتهت مهلة التحميل. تأكد من الاتصال وحاول مجدداً. / Download timed out.",
+                "version": SCRIPT_VERSION,
+            }
+        except Exception as exc:
+            return {
+                "ok": False,
+                "mode": args.mode,
+                "error": f"حدث خطأ غير متوقع أثناء التحميل / Unexpected error: {exc}",
+                "version": SCRIPT_VERSION,
+            }
 
-    final_file = _find_downloaded_file(res.stdout or "", out_dir, before_files)
+        if res.returncode == 0:
+            candidate = _find_downloaded_file(res.stdout or "", out_dir, before_files)
+            if candidate is not None and candidate.is_file():
+                final_file = candidate
+                used_strategy = strategy_name
+                break
+            last_err = "Output file not found after yt-dlp exited 0."
+        else:
+            last_err = (res.stderr or res.stdout or "").strip()
+
+        if idx < len(strategies) - 1:
+            _log(
+                f"[Rahabi] Strategy '{strategy_name}' failed: {_extract_error_tail(last_err)}",
+                quiet=quiet,
+            )
+
     if final_file is None or not final_file.is_file():
+        raw_tail = _extract_error_tail(last_err)
+        _log(f"[Rahabi] Detail: {raw_tail}", quiet=quiet)
+        if last_err == "Output file not found after yt-dlp exited 0.":
+            return {
+                "ok": False,
+                "mode": args.mode,
+                "platform": platform,
+                "error": "اكتمل الأمر ولكن لم يتم العثور على الملف الناتج. / Output file not found.",
+                "raw_error": raw_tail,
+                "version": SCRIPT_VERSION,
+            }
         return {
             "ok": False,
             "mode": args.mode,
             "platform": platform,
-            "error": "اكتمل الأمر ولكن لم يتم العثور على الملف الناتج. / Output file not found.",
+            "error": _format_error_message(last_err, platform),
+            "raw_error": raw_tail,
             "version": SCRIPT_VERSION,
         }
 
@@ -654,6 +773,7 @@ def _run_download(args: argparse.Namespace, quiet: bool) -> Dict[str, Any]:
         "rel_file": rel_file,
         "filename": final_file.name,
         "platform": platform,
+        "client": used_strategy,
         "size_mb": size_mb,
         "version": SCRIPT_VERSION,
     }

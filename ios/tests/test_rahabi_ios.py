@@ -138,6 +138,30 @@ class TestBuildYtDlpArgs(unittest.TestCase):
         self.assertIn("m4a", m4a_args)
         self.assertNotIn("--embed-thumbnail", m4a_args)
 
+    def test_extractor_args_appended_before_url(self) -> None:
+        args = rahabi_ios.build_yt_dlp_args(
+            mode="video_1080",
+            url="https://www.youtube.com/watch?v=4it-0TFWD20",
+            out_template="/tmp/out.%(ext)s",
+            ffmpeg_available=True,
+            extractor_args="youtube:player_client=tv_embedded",
+        )
+        idx = args.index("--extractor-args")
+        self.assertEqual(args[idx + 1], "youtube:player_client=tv_embedded")
+        self.assertEqual(args[-1], "https://www.youtube.com/watch?v=4it-0TFWD20")
+
+    def test_get_download_strategies(self) -> None:
+        yt_no_cookies = rahabi_ios._get_download_strategies("YouTube", has_cookies=False)
+        self.assertEqual(yt_no_cookies[0], ("tv_embedded", "youtube:player_client=tv_embedded"))
+        self.assertEqual([name for name, _ in yt_no_cookies], ["tv_embedded", "mediaconnect", "default", "android_vr"])
+
+        yt_with_cookies = rahabi_ios._get_download_strategies("YouTube", has_cookies=True)
+        self.assertEqual(yt_with_cookies[0], ("default", None))
+        self.assertEqual([name for name, _ in yt_with_cookies], ["default", "tv_embedded", "mediaconnect", "android_vr"])
+
+        ig = rahabi_ios._get_download_strategies("Instagram", has_cookies=False)
+        self.assertEqual(ig, [("default", None)])
+
 
 class TestCleanupAndMain(unittest.TestCase):
     def test_cleanup_old_files_keeps_latest_and_ignores_subdirs(self) -> None:
@@ -245,6 +269,88 @@ class TestCleanupAndMain(unittest.TestCase):
             self.assertTrue(result["ok"])
             self.assertEqual(result["yt_dlp_version"], "2026.12.01")
             self.assertIn('SCRIPT_VERSION = "1.1.0"', script_path.read_text(encoding="utf-8"))
+
+    def test_run_download_retries_youtube_fallback_to_mediaconnect(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_dir = Path(tmpdir)
+            out_file = out_dir / "sample_4it-0TFWD20.mp4"
+            calls: list[list[str]] = []
+
+            def fake_run(cmd: list[str], **_kwargs: object) -> mock.MagicMock:
+                calls.append(cmd)
+                res = mock.MagicMock()
+                if "youtube:player_client=tv_embedded" in cmd:
+                    res.returncode = 1
+                    res.stdout = ""
+                    res.stderr = "ERROR: [youtube] 4it-0TFWD20: Sign in to confirm you're not a bot"
+                else:
+                    out_file.write_bytes(b"mp4bytes")
+                    res.returncode = 0
+                    res.stdout = str(out_file) + "\n"
+                    res.stderr = ""
+                return res
+
+            args = rahabi_ios._build_parser().parse_args(
+                ["--mode", "video_1080", "--url", "https://www.youtube.com/watch?v=4it-0TFWD20", "--out-dir", str(out_dir)]
+            )
+            with (
+                mock.patch.object(rahabi_ios, "ensure_yt_dlp", return_value=(True, "2026.12.12")),
+                mock.patch.object(rahabi_ios, "_resolve_yt_dlp_cmd", return_value=["yt-dlp"]),
+                mock.patch.object(rahabi_ios, "has_ffmpeg", return_value=True),
+                mock.patch.object(rahabi_ios, "resolve_cookies_path", return_value=None),
+                mock.patch.object(rahabi_ios, "_ensure_ios_compatible_video", side_effect=lambda p, quiet=False: p),
+                mock.patch("subprocess.run", side_effect=fake_run),
+            ):
+                payload = rahabi_ios._run_download(args, quiet=True)
+
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["client"], "mediaconnect")
+            self.assertEqual(payload["version"], "1.2.0")
+            self.assertEqual(len(calls), 2)
+
+    def test_run_download_all_strategies_fail_includes_raw_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_dir = Path(tmpdir)
+            res = mock.MagicMock()
+            res.returncode = 1
+            res.stdout = ""
+            res.stderr = "WARNING: something\nERROR: [youtube] 4it-0TFWD20: Sign in to confirm you're not a bot\n"
+
+            args = rahabi_ios._build_parser().parse_args(
+                ["--mode", "video_1080", "--url", "https://www.youtube.com/watch?v=4it-0TFWD20", "--out-dir", str(out_dir)]
+            )
+            with (
+                mock.patch.object(rahabi_ios, "ensure_yt_dlp", return_value=(True, "2026.12.12")),
+                mock.patch.object(rahabi_ios, "_resolve_yt_dlp_cmd", return_value=["yt-dlp"]),
+                mock.patch.object(rahabi_ios, "has_ffmpeg", return_value=True),
+                mock.patch.object(rahabi_ios, "resolve_cookies_path", return_value=None),
+                mock.patch("subprocess.run", return_value=res) as run_mock,
+            ):
+                payload = rahabi_ios._run_download(args, quiet=True)
+
+            self.assertFalse(payload["ok"])
+            self.assertEqual(run_mock.call_count, 4)
+            self.assertIn("YouTube", payload["error"])
+            self.assertIn("Sign in to confirm", payload["raw_error"])
+
+    def test_ensure_ios_ejs_helpers_noop_off_darwin_and_non_fatal_on_darwin(self) -> None:
+        with (
+            mock.patch.object(rahabi_ios, "_is_apple_darwin", return_value=False),
+            mock.patch("subprocess.run") as run_mock,
+        ):
+            rahabi_ios._ensure_ios_ejs_helpers(force_upgrade=True, quiet=True)
+            run_mock.assert_not_called()
+
+        fail_res = mock.MagicMock()
+        fail_res.returncode = 1
+        fail_res.stdout = ""
+        fail_res.stderr = "ERROR: offline"
+        with (
+            mock.patch.object(rahabi_ios, "_is_apple_darwin", return_value=True),
+            mock.patch("subprocess.run", return_value=fail_res) as run_mock,
+        ):
+            rahabi_ios._ensure_ios_ejs_helpers(force_upgrade=True, quiet=True)
+            run_mock.assert_called_once()
 
 
 class TestBuildShortcut(unittest.TestCase):
