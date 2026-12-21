@@ -33,39 +33,28 @@
 
 ---
 
-## الطريقة 3 (بناء الاختصار يدوياً على iPhone بدون Mac — نظام التمريرتين)
+## الطريقة 3 (الأسهل على iPhone بدون Mac — اختصار القائمة السريعة من 6 خطوات)
 
-إذا لم يتوفر جهاز Mac، يمكنك بناء نفس الاختصار الموجود داخل [`ios/build_shortcut.py`](build_shortcut.py) داخل تطبيق **Shortcuts** على الآيفون بالآلية التالية (**Callback Loop** مثل `SW-DLT`):
+بدلاً من بناء قواميس JSON أو متغيرات معقّدة، يتولى `rahabi_ios.py` (`v1.3.0+`) قراءة الحافظة تلقائياً وفهم الخيارات العربية وإرجاع مسار الملف فقط (`rahabi_out/...`):
 
-### التمريرة 1 — إرسال الطلب إلى `a-Shell mini`
-1. فعّل **Show in Share Sheet** (Accepts: URLs, Safari web pages, Text).
-2. التقط الرابط من `Shortcut Input` (أو من `Clipboard` عند التشغيل من الشاشة الرئيسية) وضعه في متغير **`TargetURL`**.
-3. أضف قائمة **Choose from Menu** بـ 5 خيارات تضبط متغير **`Mode`**:
-   - `فيديو 1080p (متوافق مع الصور)` → `video_1080`
-   - `فيديو 720p (سريع وخفيف)` → `video_720`
-   - `أعلى جودة (حتى 4K)` → `video_best`
-   - `صوت MP3` → `audio_mp3`
-   - `تحديث المحرك والسكربت` → `update`
-4. مرّر الأمر التالي إلى **`a-Shell mini → Execute Command`** (مع **`Open Window: Open/Always`** حتى لا يوقف iOS التحميلات الطويلة):
-   ```sh
-   clear
+1. افتح **Shortcuts** ← **`+`** ← سمّ الاختصار **`Rahabi Downloader`** ← من **`i`** فعّل **Show in Share Sheet** (URLs, Safari web pages, Text).
+2. أضف **`If`** ← `Shortcut Input` **`begins with`** `rahabi_out/`.
+3. داخل الـ `If`: أضف **`a-Shell mini → Get File`** (`Shortcut Input`) ← ثم **`Share`** (لحفظ الفيديو في الصور أو MP3 في الملفات).
+4. بعد **`Otherwise`**: أضف **`List`** بالعناصر:
+   - `فيديو 1080p`
+   - `فيديو 720p`
+   - `صوت MP3`
+   - `تحديث`
+5. أضف **`Choose from List`** (الإدخال: `List`).
+6. أضف **`a-Shell mini → Execute Command`** مع ضبط **`Open Window`: `Open`** والصق الأمر التالي (مع استبدال `[Chosen Item]` و`[Shortcut Input]` بالمتغيرات الفعلية):
+   ```
    cd ~/Documents
-   python3 -c "import os,urllib.request; p='rahabi_ios.py'; os.path.exists(p) or urllib.request.urlretrieve('https://raw.githubusercontent.com/moaath-rahabi/Rahabi-YT-Downloader/main/ios/rahabi_ios.py',p)"
-   python3 rahabi_ios.py --mode "[Mode]" --url "[TargetURL]" --callback "Rahabi Downloader"
+   python3 rahabi_ios.py --mode "[Chosen Item]" --url "[Shortcut Input]" --simple-callback "Rahabi Downloader"
    ```
 
-### التمريرة 2 — استقبال النتيجة وحفظ الملف (يضعها الاختصار في بدايته)
-بعد انتهاء التحميل، يفتح السكربت تلقائياً رابط `shortcuts://run-shortcut?name=Rahabi%20Downloader&input=text&text=<JSON>` مع حقل `rahabi_cb: "1"` و`status`:
-1. `Get Dictionary from Input` ← اقرأ `rahabi_cb`.
-2. إذا كانت `rahabi_cb` تحتوي قيمة:
-   - إذا `status == "error"` ← `Show Alert` لرسالة `error` ثم `Stop Shortcut`.
-   - إذا `status == "updated"` ← `Show Notification` لرسالة `message` ثم `Stop Shortcut`.
-   - غير ذلك: **`a-Shell mini → Get File`** للمسار الموجود في مفتاح `file`:
-     - إذا `kind == "video"` ← `Save to Photo Album` + إشعار نجاح.
-     - غير ذلك ← `Save File` (في الملفات) + إشعار نجاح.
-   - `Stop Shortcut`.
+> *(ملاحظة: يتيح `ios/build_shortcut.py` أيضاً النسخة المتقدمة بنظام `JSON callback` عبر `--callback "Rahabi Downloader"` للتحويل والتوقيع عبر Mac.)*
 
-> **تحديثات فورية:** أي تحسين تضيفه في [`ios/rahabi_ios.py`](rahabi_ios.py) على GitHub يصل لكل مستخدمي الآيفون بضغطة واحدة من خيار **«تحديث المحرك والسكربت»** دون إعادة تثبيت الاختصار!
+> **تحديثات فورية:** أي تحسين تضيفه في [`ios/rahabi_ios.py`](rahabi_ios.py) على GitHub يصل لكل مستخدمي الآيفون بضغطة واحدة من خيار **«تحديث»** دون إعادة تثبيت الاختصار!
 
 ---
 

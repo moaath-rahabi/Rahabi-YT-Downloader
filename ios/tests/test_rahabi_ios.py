@@ -320,7 +320,7 @@ class TestCleanupAndMain(unittest.TestCase):
 
             self.assertTrue(payload["ok"])
             self.assertEqual(payload["client"], "mediaconnect")
-            self.assertEqual(payload["version"], "1.2.1")
+            self.assertEqual(payload["version"], "1.3.0")
             self.assertEqual(len(calls), 2)
 
     def test_run_download_all_strategies_fail_includes_raw_error(self) -> None:
@@ -366,6 +366,129 @@ class TestCleanupAndMain(unittest.TestCase):
         ):
             rahabi_ios._ensure_ios_ejs_helpers(force_upgrade=True, quiet=True)
             run_mock.assert_called_once()
+
+    def test_normalize_mode_aliases_and_invalid(self) -> None:
+        cases = {
+            "فيديو 1080p": "video_1080",
+            "فيديو 720p": "video_720",
+            "صوت MP3": "audio_mp3",
+            "أعلى جودة 4K": "video_best",
+            "تحديث": "update",
+            "إعداد": "setup",
+            "audio_m4a": "audio_m4a",
+            "best": "video_best",
+            "video": "video_1080",
+            "": "video_1080",
+            None: "video_1080",
+        }
+        for raw, expected in cases.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(rahabi_ios.normalize_mode(raw), expected)
+        with self.assertRaises(ValueError):
+            rahabi_ios.normalize_mode("unknown_xyz")
+
+    def test_build_simple_callback_url_encodes_slash(self) -> None:
+        url = rahabi_ios.build_simple_callback_url("Rahabi Downloader", "rahabi_out/clip.mp4")
+        self.assertEqual(
+            url,
+            "shortcuts://run-shortcut?name=Rahabi%20Downloader&input=text&text=rahabi_out%2Fclip.mp4",
+        )
+
+    def test_main_simple_callback_uses_clipboard_when_url_empty(self) -> None:
+        captured: list[str] = []
+        buf = io.StringIO()
+        with (
+            mock.patch.object(rahabi_ios, "read_clipboard", return_value="https://youtu.be/abc123") as clip_mock,
+            mock.patch.object(rahabi_ios, "_run_download", wraps=rahabi_ios._run_download) as run_dl_mock,
+            mock.patch.object(rahabi_ios, "ensure_yt_dlp", return_value=(True, "2026.12.12")),
+            mock.patch.object(rahabi_ios, "_resolve_yt_dlp_cmd", return_value=["yt-dlp"]),
+            mock.patch.object(rahabi_ios, "has_ffmpeg", return_value=True),
+            mock.patch.object(rahabi_ios, "resolve_cookies_path", return_value=None),
+            mock.patch.object(rahabi_ios, "_ensure_ios_compatible_video", side_effect=lambda p, quiet=False: p),
+            mock.patch.object(rahabi_ios, "invoke_callback", side_effect=lambda u: captured.append(u) or True),
+            tempfile.TemporaryDirectory() as tmpdir,
+        ):
+            out_file = Path(tmpdir) / "clip.mp4"
+            out_file.write_bytes(b"data")
+            fake_run_res = mock.MagicMock(returncode=0, stdout=str(out_file) + "\n", stderr="")
+            with (
+                mock.patch("subprocess.run", return_value=fake_run_res),
+                redirect_stdout(buf),
+            ):
+                code = rahabi_ios.main(
+                    ["--mode", "فيديو 1080p", "--url", "", "--out-dir", tmpdir, "--simple-callback", "Rahabi Downloader"]
+                )
+        self.assertEqual(code, 0)
+        clip_mock.assert_called_once()
+        run_dl_mock.assert_called_once()
+        self.assertEqual(
+            captured,
+            ["shortcuts://run-shortcut?name=Rahabi%20Downloader&input=text&text=rahabi_out%2Fclip.mp4"],
+        )
+
+    def test_main_simple_callback_update_skips_callback(self) -> None:
+        buf = io.StringIO()
+        with (
+            mock.patch.object(
+                rahabi_ios,
+                "self_update",
+                return_value={"ok": True, "mode": "update", "message": "Updated OK", "version": "1.3.0"},
+            ) as upd_mock,
+            mock.patch.object(rahabi_ios, "invoke_callback") as cb_mock,
+            redirect_stdout(buf),
+        ):
+            code = rahabi_ios.main(["--mode", "تحديث", "--simple-callback", "Rahabi Downloader"])
+        self.assertEqual(code, 0)
+        upd_mock.assert_called_once()
+        cb_mock.assert_not_called()
+        self.assertIn("Updated OK", buf.getvalue())
+
+    def test_main_simple_callback_invalid_url_skips_clipboard_and_callback(self) -> None:
+        buf = io.StringIO()
+        with (
+            mock.patch.object(rahabi_ios, "read_clipboard") as clip_mock,
+            mock.patch.object(rahabi_ios, "invoke_callback") as cb_mock,
+            redirect_stdout(buf),
+        ):
+            code = rahabi_ios.main(
+                ["--mode", "فيديو 1080p", "--url", "invalid", "--simple-callback", "Rahabi Downloader"]
+            )
+        self.assertEqual(code, 0)
+        clip_mock.assert_not_called()
+        cb_mock.assert_not_called()
+        self.assertIn("[Rahabi] Error:", buf.getvalue())
+
+    def test_invoke_callback_fallback_order(self) -> None:
+        cb_url = "shortcuts://run-shortcut?name=Test"
+        # 1) openurl preferred
+        with (
+            mock.patch("shutil.which", side_effect=lambda name: "/bin/openurl" if name == "openurl" else None),
+            mock.patch("subprocess.run", return_value=mock.MagicMock(returncode=0)) as run_mock,
+            mock.patch("webbrowser.open") as wb_mock,
+        ):
+            self.assertTrue(rahabi_ios.invoke_callback(cb_url))
+            run_mock.assert_called_once_with(["/bin/openurl", cb_url], check=False)
+            wb_mock.assert_not_called()
+
+        # 2) open used when openurl absent
+        with (
+            mock.patch("shutil.which", side_effect=lambda name: "/bin/open" if name == "open" else None),
+            mock.patch("subprocess.run", return_value=mock.MagicMock(returncode=0)) as run_mock,
+            mock.patch("webbrowser.open") as wb_mock,
+        ):
+            self.assertTrue(rahabi_ios.invoke_callback(cb_url))
+            run_mock.assert_called_once_with(["/bin/open", cb_url], check=False)
+            wb_mock.assert_not_called()
+
+        # 3) webbrowser.open used when neither CLI exists
+        with (
+            mock.patch("shutil.which", return_value=None),
+            mock.patch("subprocess.run") as run_mock,
+            mock.patch("webbrowser.open", return_value=True) as wb_mock,
+        ):
+            self.assertTrue(rahabi_ios.invoke_callback(cb_url))
+            run_mock.assert_not_called()
+            wb_mock.assert_called_once_with(cb_url)
 
 
 class TestBuildShortcut(unittest.TestCase):

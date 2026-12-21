@@ -24,10 +24,11 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import webbrowser
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-SCRIPT_VERSION = "1.2.1"
+SCRIPT_VERSION = "1.3.0"
 RAW_SCRIPT_URL = (
     "https://raw.githubusercontent.com/moaath-rahabi/Rahabi-YT-Downloader/main/ios/rahabi_ios.py"
 )
@@ -72,6 +73,50 @@ _PLATFORM_RULES: Tuple[Tuple[Tuple[str, ...], str], ...] = (
 def _log(msg: str, quiet: bool = False) -> None:
     if not quiet:
         print(msg, file=sys.stderr, flush=True)
+
+
+def normalize_mode(raw_mode: Optional[str]) -> str:
+    """Normalize Arabic/English quick-list labels or canonical mode names."""
+    cleaned = (raw_mode or "").strip().lower()
+    if not cleaned:
+        return "video_1080"
+    if cleaned in VALID_MODES:
+        return cleaned
+    alias_rules: Tuple[Tuple[Tuple[str, ...], str], ...] = (
+        (("تحديث", "update"), "update"),
+        (("إعداد", "اعداد", "setup"), "setup"),
+        (("m4a",), "audio_m4a"),
+        (("mp3", "صوت", "audio"), "audio_mp3"),
+        (("720",), "video_720"),
+        (("4k", "أعلى", "اعلى", "best"), "video_best"),
+        (("1080", "فيديو", "video"), "video_1080"),
+    )
+    for keywords, mode in alias_rules:
+        if any(k in cleaned for k in keywords):
+            return mode
+    raise ValueError(f"Unsupported mode: {raw_mode}")
+
+
+def read_clipboard() -> Optional[str]:
+    """Read text from the iOS clipboard via pbpaste when available."""
+    pbpaste = shutil.which("pbpaste")
+    if not pbpaste:
+        return None
+    try:
+        res = subprocess.run(
+            [pbpaste],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if res.returncode == 0:
+            text = (res.stdout or "").strip()
+            return text or None
+    except Exception:
+        pass
+    return None
 
 
 def extract_url(raw_text: Optional[str]) -> Optional[str]:
@@ -602,17 +647,26 @@ def build_callback_url(shortcut_name: str, payload: Dict[str, Any]) -> str:
     return f"shortcuts://run-shortcut?name={encoded_name}&input=text&text={encoded_text}"
 
 
+def build_simple_callback_url(shortcut_name: str, text_value: str) -> str:
+    """Build a Shortcuts callback URL passing plain text (e.g., rahabi_out/file.mp4)."""
+    encoded_name = urllib.parse.quote(shortcut_name)
+    encoded_text = urllib.parse.quote(text_value, safe="")
+    return f"shortcuts://run-shortcut?name={encoded_name}&input=text&text={encoded_text}"
+
+
 def invoke_callback(callback_url: str) -> bool:
-    """Open the Shortcuts callback URL inside a-Shell / a-Shell mini."""
+    """Open a Shortcuts callback URL inside a-Shell / a-Shell mini."""
+    for tool in ("openurl", "open"):
+        exe = shutil.which(tool)
+        if exe:
+            try:
+                res = subprocess.run([exe, callback_url], check=False)
+                if res.returncode == 0:
+                    return True
+            except Exception:
+                continue
     try:
-        res = subprocess.run("open " + callback_url, check=False)
-        return res.returncode == 0
-    except FileNotFoundError:
-        try:
-            res = subprocess.run(["open", callback_url], check=False)
-            return res.returncode == 0
-        except Exception:
-            return False
+        return bool(webbrowser.open(callback_url))
     except Exception:
         return False
 
@@ -638,7 +692,14 @@ def _resolve_default_out_dir() -> Path:
 
 
 def _run_download(args: argparse.Namespace, quiet: bool) -> Dict[str, Any]:
-    url = extract_url(args.url)
+    raw_url = args.url or ""
+    url = extract_url(raw_url)
+    if not url and not raw_url.strip():
+        clip = read_clipboard()
+        if clip:
+            url = extract_url(clip)
+            if url:
+                _log("[Rahabi] Using URL from clipboard.", quiet=quiet)
     if not url:
         return {
             "ok": False,
@@ -762,7 +823,10 @@ def _run_download(args: argparse.Namespace, quiet: bool) -> Dict[str, Any]:
 
     size_mb = round(final_file.stat().st_size / (1024 * 1024), 2)
     abs_file = str(final_file.resolve())
-    rel_file = _relative_output_path(final_file, cwd)
+    if out_dir.resolve() == _resolve_default_out_dir().resolve():
+        rel_file = f"{OUT_DIR_NAME}/{final_file.name}"
+    else:
+        rel_file = _relative_output_path(final_file, cwd)
     kind = "audio" if args.mode in AUDIO_MODES else "video"
 
     return {
@@ -787,9 +851,8 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--mode",
-        choices=VALID_MODES,
         default="video_1080",
-        help="Download or maintenance mode.",
+        help="Download or maintenance mode (canonical name or Arabic/English quick-list label).",
     )
     parser.add_argument(
         "--url",
@@ -817,6 +880,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Optional Apple Shortcut name to reopen with the JSON result via shortcuts:// callback.",
     )
     parser.add_argument(
+        "--simple-callback",
+        default=None,
+        help="Optional Apple Shortcut name to reopen with only the relative file path on download success.",
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         help="Print a single JSON object to stdout for Apple Shortcuts parsing.",
@@ -828,6 +896,28 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     as_json = bool(args.json)
+
+    try:
+        args.mode = normalize_mode(args.mode)
+    except ValueError as exc:
+        payload = _enrich_payload({
+            "ok": False,
+            "mode": str(args.mode),
+            "error": f"الوضع غير مدعوم / Unsupported mode: {exc}",
+            "version": SCRIPT_VERSION,
+        })
+        if args.simple_callback:
+            print(f"[Rahabi] Error: {payload['error']}", flush=True)
+            return 0
+        if args.callback:
+            print(f"[Rahabi] Error: {payload['error']}", flush=True)
+            invoke_callback(build_callback_url(args.callback, payload))
+            return 0
+        if as_json:
+            print(json.dumps(payload, ensure_ascii=False), flush=True)
+            return 0
+        print(payload["error"], file=sys.stderr, flush=True)
+        return 1
 
     if args.mode == "setup":
         ok, info = ensure_yt_dlp(quiet=False)
@@ -853,6 +943,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         payload = _run_download(args, quiet=False)
 
     payload = _enrich_payload(payload)
+
+    if args.simple_callback:
+        if payload.get("ok") and "filename" in payload:
+            cb_path = payload.get("rel_file") or f"{OUT_DIR_NAME}/{payload['filename']}"
+            if not cb_path.startswith(f"{OUT_DIR_NAME}/"):
+                cb_path = f"{OUT_DIR_NAME}/{payload['filename']}"
+            print(f"[Rahabi] Done: {payload['filename']} ({payload.get('size_mb', 0)} MB)", flush=True)
+            invoke_callback(build_simple_callback_url(args.simple_callback, cb_path))
+            return 0
+        if payload.get("ok"):
+            print(f"[Rahabi] {payload.get('message', 'OK')}", flush=True)
+            return 0
+        print(f"[Rahabi] Error: {payload.get('error', 'Unknown error')}", flush=True)
+        if payload.get("raw_error"):
+            print(f"[Rahabi] Detail: {payload['raw_error']}", flush=True)
+        return 0
 
     if args.callback:
         if payload.get("ok"):
