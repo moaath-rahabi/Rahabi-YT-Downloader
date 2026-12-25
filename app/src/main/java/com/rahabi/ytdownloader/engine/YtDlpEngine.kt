@@ -15,17 +15,22 @@ import com.rahabi.ytdownloader.model.PlaylistEntryItem
 import com.rahabi.ytdownloader.model.PlaylistSummary
 import com.rahabi.ytdownloader.model.QualityOption
 import com.rahabi.ytdownloader.model.QualityPreset
+import com.rahabi.ytdownloader.model.SocialAccountPlatform
 import com.rahabi.ytdownloader.model.VideoPreview
+import com.rahabi.ytdownloader.model.YtDlpChannel
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
@@ -52,7 +57,7 @@ object YtDlpEngine {
     private val speedRegex = Regex("""at\s+([0-9.]+\s*[KMG]i?B/s)""", RegexOption.IGNORE_CASE)
     private val playlistItemRegex = Regex("""Downloading item (\d+) of (\d+)""", RegexOption.IGNORE_CASE)
     private val intermediateFormatRegex = Regex("""\.f\d+\.[a-z0-9]+$""", RegexOption.IGNORE_CASE)
-    private val publishableMediaExts = setOf("mp4", "mkv", "webm", "mp3", "m4a", "opus", "ogg", "mov", "flv")
+    private val publishableMediaExts = setOf("mp4", "mkv", "webm", "mp3", "m4a", "opus", "ogg", "mov", "flv", "jpg", "jpeg", "png", "webp")
 
     private const val MAX_PREVIEW_CACHE_SIZE = 20
     private val previewCache = object : LinkedHashMap<String, VideoPreview>(24, 0.75f, true) {
@@ -117,6 +122,8 @@ object YtDlpEngine {
                 host == "redd.it" || host == "v.redd.it" -> MediaPlatform.REDDIT
             host == "vimeo.com" || host.endsWith(".vimeo.com") -> MediaPlatform.VIMEO
             host == "soundcloud.com" || host.endsWith(".soundcloud.com") -> MediaPlatform.SOUNDCLOUD
+            host == "dailymotion.com" || host.endsWith(".dailymotion.com") ||
+                host == "dai.ly" -> MediaPlatform.DAILYMOTION
             else -> MediaPlatform.OTHER
         }
     }
@@ -339,7 +346,9 @@ object YtDlpEngine {
 
     fun buildMetadataRequestArgs(
         isYouTube: Boolean,
-        cookiesFilePath: String? = null
+        cookiesFilePath: String? = null,
+        extractorArgs: String? = null,
+        userAgent: String? = null
     ): List<Pair<String, String?>> {
         val args = mutableListOf<Pair<String, String?>>(
             "--dump-single-json" to null,
@@ -349,13 +358,24 @@ object YtDlpEngine {
             "--no-write-subs" to null,
             "--socket-timeout" to "15"
         )
-        if (isYouTube) {
-            args += "--extractor-args" to "youtube:player_client=android_vr,android,web"
+        val effectiveExtractorArgs = extractorArgs
+            ?: if (isYouTube) "youtube:player_client=android_vr,android,web" else null
+        if (!effectiveExtractorArgs.isNullOrBlank()) {
+            args += "--extractor-args" to effectiveExtractorArgs
+        }
+        if (!userAgent.isNullOrBlank()) {
+            args += "--user-agent" to userAgent
         }
         if (!cookiesFilePath.isNullOrBlank()) {
             args += "--cookies" to cookiesFilePath
         }
         return args
+    }
+
+    fun isNoVideoPostError(errorMessage: String?): Boolean {
+        val msg = errorMessage?.lowercase(Locale.US) ?: return false
+        return msg.contains("there is no video in this post") ||
+            msg.contains("no video formats found")
     }
 
     fun isAuthRequiredError(errorMessage: String?): Boolean {
@@ -421,11 +441,18 @@ object YtDlpEngine {
     private fun executeMetadataRequest(
         rawUrl: String,
         isYouTube: Boolean,
-        cookiesFilePath: String? = null
+        cookiesFilePath: String? = null,
+        extractorArgs: String? = null,
+        userAgent: String? = null
     ): VideoPreview {
         val processId = "meta_${UUID.randomUUID()}"
         val request = YoutubeDLRequest(rawUrl).apply {
-            buildMetadataRequestArgs(isYouTube, cookiesFilePath).forEach { (flag, value) ->
+            buildMetadataRequestArgs(
+                isYouTube = isYouTube,
+                cookiesFilePath = cookiesFilePath,
+                extractorArgs = extractorArgs,
+                userAgent = userAgent
+            ).forEach { (flag, value) ->
                 if (value == null) addOption(flag) else addOption(flag, value)
             }
         }
@@ -444,47 +471,123 @@ object YtDlpEngine {
 
     private fun executeMetadataWithClientFallback(
         rawUrl: String,
-        youtube: Boolean,
-        cookiesFilePath: String?
-    ): VideoPreview = try {
-        executeMetadataRequest(rawUrl, isYouTube = youtube, cookiesFilePath = cookiesFilePath)
-    } catch (ce: CancellationException) {
-        throw ce
-    } catch (t: Throwable) {
-        if (youtube) {
-            executeMetadataRequest(rawUrl, isYouTube = false, cookiesFilePath = cookiesFilePath)
-        } else {
-            throw t
+        platform: MediaPlatform,
+        cookiesFilePath: String?,
+        userAgent: String?
+    ): VideoPreview {
+        if (platform == MediaPlatform.YOUTUBE) {
+            val ytClients = listOf(
+                "youtube:player_client=android_vr,android,web",
+                "youtube:player_client=tv_embedded",
+                "youtube:player_client=mediaconnect",
+                null
+            )
+            var lastErr: Throwable? = null
+            for (clientArgs in ytClients) {
+                try {
+                    return executeMetadataRequest(
+                        rawUrl = rawUrl,
+                        isYouTube = clientArgs != null,
+                        cookiesFilePath = cookiesFilePath,
+                        extractorArgs = clientArgs,
+                        userAgent = userAgent
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    lastErr = t
+                }
+            }
+            throw (lastErr ?: IllegalStateException("Failed to fetch YouTube video details"))
         }
+
+        if (platform == MediaPlatform.INSTAGRAM && cookiesFilePath != null) {
+            // Try iOS mobile API first (i.instagram.com) so Android doesn't need curl_cffi impersonation.
+            try {
+                return executeMetadataRequest(
+                    rawUrl = rawUrl,
+                    isYouTube = false,
+                    cookiesFilePath = cookiesFilePath,
+                    extractorArgs = "instagram:app_id=ios",
+                    userAgent = userAgent
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (iosErr: Throwable) {
+                if (isNoVideoPostError(iosErr.message)) throw iosErr
+                return executeMetadataRequest(
+                    rawUrl = rawUrl,
+                    isYouTube = false,
+                    cookiesFilePath = cookiesFilePath,
+                    extractorArgs = null,
+                    userAgent = userAgent
+                )
+            }
+        }
+
+        return executeMetadataRequest(
+            rawUrl = rawUrl,
+            isYouTube = false,
+            cookiesFilePath = cookiesFilePath,
+            extractorArgs = null,
+            userAgent = userAgent
+        )
     }
 
     suspend fun fetchVideoMetadata(context: Context, rawUrl: String): VideoPreview = withContext(Dispatchers.IO) {
         getCachedPreview(rawUrl)?.let { return@withContext it }
         ensureInitialized(context)
         val platform = detectPlatform(rawUrl)
-        val youtube = platform == MediaPlatform.YOUTUBE
         val cookiesPath = CookieStore.getActiveCookiesFilePath(context, platform)
+        val userAgent = CookieStore.getActiveUserAgent(context, platform)
         val result = try {
-            executeMetadataWithClientFallback(rawUrl, youtube = youtube, cookiesFilePath = cookiesPath)
+            executeMetadataWithClientFallback(
+                rawUrl = rawUrl,
+                platform = platform,
+                cookiesFilePath = cookiesPath,
+                userAgent = userAgent
+            )
         } catch (ce: CancellationException) {
             throw ce
         } catch (primaryErr: Throwable) {
-            if (cookiesPath != null) {
+            var finalErr: Throwable = primaryErr
+            var recovered: VideoPreview? = null
+
+            if (cookiesPath != null && !isNoVideoPostError(primaryErr.message)) {
                 try {
-                    executeMetadataWithClientFallback(rawUrl, youtube = youtube, cookiesFilePath = null)
+                    recovered = executeMetadataWithClientFallback(
+                        rawUrl = rawUrl,
+                        platform = platform,
+                        cookiesFilePath = null,
+                        userAgent = null
+                    )
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (retryErr: Throwable) {
                     val retryMsg = retryErr.message?.lowercase(Locale.US).orEmpty()
-                    if (retryMsg.contains("login") || retryMsg.contains("private")) {
-                        throw retryErr
-                    } else {
-                        throw primaryErr
+                    if (isNoVideoPostError(retryMsg) ||
+                        retryMsg.contains("login") ||
+                        retryMsg.contains("private") ||
+                        retryMsg.contains("unavailable") ||
+                        retryMsg.contains("not found")
+                    ) {
+                        finalErr = retryErr
                     }
                 }
-            } else {
-                throw primaryErr
             }
+
+            // For Instagram photo/carousel posts (or fallback when yt-dlp returns HTML/no-video),
+            // resolve media directly via InstagramPhotoExtractor.
+            if (recovered == null && platform == MediaPlatform.INSTAGRAM) {
+                val igPost = runCatching {
+                    InstagramPhotoExtractor.fetchInstagramPost(context, rawUrl)
+                }.getOrNull()
+                if (igPost != null) {
+                    recovered = InstagramPhotoExtractor.toVideoPreview(igPost)
+                }
+            }
+
+            recovered ?: throw finalErr
         }
         cachePreview(rawUrl, result)
         result
@@ -591,7 +694,9 @@ object YtDlpEngine {
         customFormatSelector: String? = null,
         archiveFilePath: String? = null,
         audioBitrate: AudioBitrate = AudioBitrate.KBPS_320,
-        cookiesFilePath: String? = null
+        cookiesFilePath: String? = null,
+        extractorArgs: String? = null,
+        userAgent: String? = null
     ): List<Pair<String, String?>> {
         val args = mutableListOf<Pair<String, String?>>(
             "--no-mtime" to null,
@@ -603,6 +708,12 @@ object YtDlpEngine {
             "-o" to outputTemplate
         )
 
+        if (!extractorArgs.isNullOrBlank()) {
+            args += "--extractor-args" to extractorArgs
+        }
+        if (!userAgent.isNullOrBlank()) {
+            args += "--user-agent" to userAgent
+        }
         if (!cookiesFilePath.isNullOrBlank()) {
             args += "--cookies" to cookiesFilePath
         }
@@ -710,6 +821,8 @@ object YtDlpEngine {
         outputTemplate: String,
         archivePath: String?,
         cookiesFilePath: String?,
+        extractorArgs: String?,
+        userAgent: String?,
         publishedNames: MutableSet<String>,
         savedList: MutableList<SavedMediaResult>,
         onFileSaved: ((SavedMediaResult) -> Unit)?,
@@ -724,7 +837,9 @@ object YtDlpEngine {
             customFormatSelector = task.customFormatSelector,
             archiveFilePath = archivePath,
             audioBitrate = task.audioBitrate,
-            cookiesFilePath = cookiesFilePath
+            cookiesFilePath = cookiesFilePath,
+            extractorArgs = extractorArgs,
+            userAgent = userAgent
         ).forEach { (flag, value) ->
             if (value == null) request.addOption(flag) else request.addOption(flag, value)
         }
@@ -748,15 +863,112 @@ object YtDlpEngine {
         }
     }
 
+    private suspend fun downloadDirectMediaTask(
+        context: Context,
+        task: DownloadTask,
+        stagingDir: File,
+        onFileSaved: ((SavedMediaResult) -> Unit)?,
+        onProgress: (progress: Float, etaSeconds: Long, line: String) -> Unit
+    ): List<SavedMediaResult> {
+        val urls = task.directMediaUrls
+        val savedList = mutableListOf<SavedMediaResult>()
+        val userAgent = CookieStore.getActiveUserAgent(context, task.platform)
+            ?: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        val cookieHeader = if (task.platform == MediaPlatform.INSTAGRAM) {
+            CookieStore.readSavedCookiesMap(context, SocialAccountPlatform.INSTAGRAM)
+                .entries.joinToString("; ") { "${it.key}=${it.value}" }
+        } else ""
+
+        val safeBase = task.title
+            .replace(Regex("""[^\p{L}\p{N}_\- ]"""), "")
+            .trim()
+            .replace(Regex("""\s+"""), "_")
+            .take(45)
+            .ifBlank { "Instagram_Media" }
+        val stamp = System.currentTimeMillis() % 100000L
+
+        urls.forEachIndexed { idx, mediaUrl ->
+            currentCoroutineContext().ensureActive()
+            val itemLabel = "${idx + 1}/${urls.size}"
+            onProgress(
+                (idx.toFloat() / urls.size.toFloat()) * 100f,
+                -1L,
+                "Downloading media $itemLabel..."
+            )
+            val conn = (URL(mediaUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                connectTimeout = 15000
+                readTimeout = 30000
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", userAgent)
+                if (cookieHeader.isNotBlank()) setRequestProperty("Cookie", cookieHeader)
+                if (task.platform == MediaPlatform.INSTAGRAM) {
+                    setRequestProperty("Referer", "https://www.instagram.com/")
+                }
+            }
+            try {
+                if (conn.responseCode !in 200..299) {
+                    throw IllegalStateException("HTTP ${conn.responseCode} while downloading item $itemLabel")
+                }
+                val ct = conn.contentType?.lowercase(Locale.US).orEmpty()
+                val ext = when {
+                    ct.contains("mp4") || mediaUrl.contains(".mp4", ignoreCase = true) -> "mp4"
+                    ct.contains("webp") || mediaUrl.contains(".webp", ignoreCase = true) -> "webp"
+                    ct.contains("png") || mediaUrl.contains(".png", ignoreCase = true) -> "png"
+                    else -> "jpg"
+                }
+                val suffix = if (urls.size > 1) "_${idx + 1}" else ""
+                val tempFile = File(stagingDir, "${safeBase}_${stamp}${suffix}.$ext")
+                val totalLen = conn.contentLengthLong.coerceAtLeast(0L)
+                var readTotal = 0L
+                val buf = ByteArray(16 * 1024)
+
+                conn.inputStream.use { input ->
+                    FileOutputStream(tempFile).use { out ->
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val n = input.read(buf)
+                            if (n == -1) break
+                            out.write(buf, 0, n)
+                            readTotal += n
+                            val itemFrac = if (totalLen > 0L) (readTotal.toFloat() / totalLen.toFloat()).coerceIn(0f, 1f) else 0.5f
+                            val overallPct = (((idx + itemFrac) / urls.size.toFloat()) * 100f).coerceIn(0f, 99f)
+                            onProgress(overallPct, -1L, "Downloading media $itemLabel (${formatBytes(readTotal)})")
+                        }
+                        out.flush()
+                    }
+                }
+
+                val saved = publishToPublicDownloads(context, tempFile)
+                savedList += saved
+                onFileSaved?.invoke(saved)
+                runCatching { tempFile.delete() }
+            } finally {
+                conn.disconnect()
+            }
+        }
+        onProgress(100f, 0L, "Saved ${savedList.size} file(s)")
+        return savedList
+    }
+
     suspend fun downloadTask(
         context: Context,
         task: DownloadTask,
         onFileSaved: ((SavedMediaResult) -> Unit)? = null,
         onProgress: (progress: Float, etaSeconds: Long, line: String) -> Unit
     ): List<SavedMediaResult> = withContext(Dispatchers.IO) {
+        val stagingDir = taskStagingDir(context, task.id).apply { mkdirs() }
+
+        if (task.directMediaUrls.isNotEmpty()) {
+            val saved = downloadDirectMediaTask(context, task, stagingDir, onFileSaved, onProgress)
+            if (saved.isNotEmpty()) {
+                stagingDir.deleteRecursively()
+            }
+            return@withContext saved
+        }
+
         ensureInitialized(context)
 
-        val stagingDir = taskStagingDir(context, task.id).apply { mkdirs() }
         val outputTemplate = "${stagingDir.absolutePath}/%(title).120B.%(ext)s"
         val archivePath = if (task.mode == DownloadMode.PLAYLIST) {
             File(stagingDir, "downloaded_archive.txt").absolutePath
@@ -764,35 +976,91 @@ object YtDlpEngine {
             null
         }
 
-        val cookiesPath = CookieStore.getActiveCookiesFilePath(context, detectPlatform(task.url))
+        val platform = detectPlatform(task.url)
+        val cookiesPath = CookieStore.getActiveCookiesFilePath(context, platform)
+        val userAgent = CookieStore.getActiveUserAgent(context, platform)
         val publishedNames = HashSet<String>()
         val savedList = mutableListOf<SavedMediaResult>()
         var executeSucceeded = false
 
-        try {
-            executeDownloadAttempt(
-                context, task, stagingDir, outputTemplate, archivePath,
-                cookiesPath, publishedNames, savedList, onFileSaved, onProgress
-            )
-            executeSucceeded = true
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (primaryErr: Throwable) {
-            if (cookiesPath != null && savedList.isEmpty()) {
-                try {
-                    executeDownloadAttempt(
-                        context, task, stagingDir, outputTemplate, archivePath,
-                        null, publishedNames, savedList, onFileSaved, onProgress
-                    )
-                    executeSucceeded = true
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (_: Throwable) {
-                    throw primaryErr
+        val attempts: List<Triple<String?, String?, String?>> = when (platform) {
+            MediaPlatform.INSTAGRAM -> buildList {
+                if (cookiesPath != null) {
+                    add(Triple(cookiesPath, "instagram:app_id=ios", userAgent))
+                    add(Triple(cookiesPath, null, userAgent))
                 }
-            } else {
-                throw primaryErr
+                add(Triple(null, null, null))
             }
+            MediaPlatform.YOUTUBE -> buildList {
+                add(Triple(cookiesPath, null, userAgent))
+                add(Triple(cookiesPath, "youtube:player_client=tv_embedded", userAgent))
+                add(Triple(cookiesPath, "youtube:player_client=mediaconnect", userAgent))
+                add(Triple(cookiesPath, "youtube:player_client=android_vr", userAgent))
+                if (cookiesPath != null) {
+                    add(Triple(null, "youtube:player_client=tv_embedded", null))
+                }
+            }
+            else -> buildList {
+                add(Triple(cookiesPath, null, userAgent))
+                if (cookiesPath != null) {
+                    add(Triple(null, null, null))
+                }
+            }
+        }
+
+        var firstErr: Throwable? = null
+        for ((attemptCookies, attemptExtArgs, attemptUa) in attempts) {
+            try {
+                executeDownloadAttempt(
+                    context = context,
+                    task = task,
+                    stagingDir = stagingDir,
+                    outputTemplate = outputTemplate,
+                    archivePath = archivePath,
+                    cookiesFilePath = attemptCookies,
+                    extractorArgs = attemptExtArgs,
+                    userAgent = attemptUa,
+                    publishedNames = publishedNames,
+                    savedList = savedList,
+                    onFileSaved = onFileSaved,
+                    onProgress = onProgress
+                )
+                executeSucceeded = true
+                break
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                if (firstErr == null) firstErr = err
+                if (savedList.isNotEmpty()) {
+                    throw err
+                }
+            }
+        }
+
+        if (!executeSucceeded) {
+            // Instagram photo/carousel fallback if user enqueued directly without previewing first
+            if (platform == MediaPlatform.INSTAGRAM && savedList.isEmpty()) {
+                val igPost = runCatching {
+                    InstagramPhotoExtractor.fetchInstagramPost(context, task.url)
+                }.getOrNull()
+                val fallbackUrls = igPost?.let {
+                    if (it.photoUrls.isNotEmpty()) it.photoUrls else it.videoUrls
+                }.orEmpty()
+                if (fallbackUrls.isNotEmpty()) {
+                    val saved = downloadDirectMediaTask(
+                        context = context,
+                        task = task.copy(directMediaUrls = fallbackUrls),
+                        stagingDir = stagingDir,
+                        onFileSaved = onFileSaved,
+                        onProgress = onProgress
+                    )
+                    if (saved.isNotEmpty()) {
+                        stagingDir.deleteRecursively()
+                        return@withContext saved
+                    }
+                }
+            }
+            throw (firstErr ?: IllegalStateException("Download failed"))
         }
 
         // Only remove staging directory once download finished cleanly; paused/failed tasks keep .part & archive files.
@@ -808,18 +1076,53 @@ object YtDlpEngine {
         }
     }
 
-    suspend fun updateEngine(context: Context): YoutubeDL.UpdateStatus? = withContext(Dispatchers.IO) {
+    suspend fun updateEngine(
+        context: Context,
+        channel: YtDlpChannel = YtDlpChannel.NIGHTLY
+    ): YoutubeDL.UpdateStatus? = withContext(Dispatchers.IO) {
         ensureInitialized(context)
         engineUpdateMutex.withLock {
+            val ytChannel = when (channel) {
+                YtDlpChannel.NIGHTLY -> YoutubeDL.UpdateChannel.NIGHTLY
+                YtDlpChannel.STABLE -> YoutubeDL.UpdateChannel.STABLE
+            }
             val status = YoutubeDL.getInstance().updateYoutubeDL(
                 context.applicationContext,
-                YoutubeDL.UpdateChannel.STABLE
+                ytChannel
             )
             if (status == YoutubeDL.UpdateStatus.DONE) {
                 clearPreviewCache()
             }
             status
         }
+    }
+
+    fun calculateCacheSizeBytes(context: Context): Long {
+        fun dirSize(dir: File): Long {
+            if (!dir.exists()) return 0L
+            return dir.walkTopDown().filter { it.isFile }.sumOf { it.length().coerceAtLeast(0L) }
+        }
+        return dirSize(File(context.cacheDir, "updates")) +
+            dirSize(File(context.cacheDir, "image_cache")) +
+            dirSize(File(context.filesDir, "active_downloads"))
+    }
+
+    fun clearCachesAndTempFiles(context: Context, activeTaskIds: Set<String> = emptySet()): Long {
+        val before = calculateCacheSizeBytes(context)
+        clearPreviewCache()
+        clearPlaylistCache()
+        runCatching { File(context.cacheDir, "updates").deleteRecursively() }
+        runCatching { File(context.cacheDir, "image_cache").deleteRecursively() }
+        runCatching {
+            val activeRoot = File(context.filesDir, "active_downloads")
+            activeRoot.listFiles()?.forEach { child ->
+                if (child.name !in activeTaskIds) {
+                    child.deleteRecursively()
+                }
+            }
+        }
+        val after = calculateCacheSizeBytes(context)
+        return (before - after).coerceAtLeast(0L)
     }
 
     private fun publishToPublicDownloads(context: Context, sourceFile: File): SavedMediaResult {
@@ -829,26 +1132,37 @@ object YtDlpEngine {
                 "mp3" -> "audio/mpeg"
                 "m4a" -> "audio/mp4"
                 "webm" -> "video/webm"
+                "jpg", "jpeg" -> "image/jpeg"
+                "png" -> "image/png"
+                "webp" -> "image/webp"
                 else -> "video/mp4"
             }
 
+        val isImage = mimeType.startsWith("image/")
         val cleanName = sourceFile.name
         val title = sourceFile.nameWithoutExtension
         val fileSize = sourceFile.length().coerceAtLeast(0L)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
+            val targetCollection = if (isImage) {
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            } else {
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            }
+            val relPath = if (isImage) {
+                "${Environment.DIRECTORY_PICTURES}/RahabiDownloader"
+            } else {
+                "${Environment.DIRECTORY_DOWNLOADS}/RahabiDownloader"
+            }
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, cleanName)
                 put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
-                put(
-                    MediaStore.MediaColumns.RELATIVE_PATH,
-                    "${Environment.DIRECTORY_DOWNLOADS}/RahabiDownloader"
-                )
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
 
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            val uri = resolver.insert(targetCollection, values)
                 ?: throw IllegalStateException("Failed to create MediaStore entry for $cleanName")
 
             try {
@@ -873,10 +1187,10 @@ object YtDlpEngine {
             )
         } else {
             @Suppress("DEPRECATION")
-            val targetDir = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                "RahabiDownloader"
-            ).apply { mkdirs() }
+            val basePublicDir = Environment.getExternalStoragePublicDirectory(
+                if (isImage) Environment.DIRECTORY_PICTURES else Environment.DIRECTORY_DOWNLOADS
+            )
+            val targetDir = File(basePublicDir, "RahabiDownloader").apply { mkdirs() }
             val destFile = File(targetDir, cleanName)
             sourceFile.copyTo(destFile, overwrite = true)
             return SavedMediaResult(

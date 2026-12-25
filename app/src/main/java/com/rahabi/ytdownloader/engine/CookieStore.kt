@@ -119,7 +119,11 @@ object CookieStore {
             merged.toMap()
         }.getOrDefault(emptyMap())
 
-    fun saveCookiesFromWebView(context: Context, platform: SocialAccountPlatform): SaveCookiesResult {
+    fun saveCookiesFromWebView(
+        context: Context,
+        platform: SocialAccountPlatform,
+        userAgent: String? = null
+    ): SaveCookiesResult {
         runCatching { CookieManager.getInstance().flush() }
         val cookies = harvestCookiesFromWebView(platform)
         val hasSession = hasAuthCookies(platform, cookies)
@@ -141,7 +145,11 @@ object CookieStore {
             tmp.delete()
         }
 
-        SettingsRepository(context).saveAccountLinked(platform, cookies.size)
+        val repo = SettingsRepository(context)
+        repo.saveAccountLinked(platform, cookies.size)
+        if (!userAgent.isNullOrBlank()) {
+            repo.saveAccountUserAgent(platform, sanitizeWebViewUserAgent(userAgent))
+        }
         return SaveCookiesResult(
             success = true,
             cookieCount = cookies.size,
@@ -186,5 +194,40 @@ object CookieStore {
         val accountPlatform = platformForMedia(mediaPlatform) ?: return null
         val file = cookieFile(context, accountPlatform)
         return if (file.isFile && file.length() > 0L) file.absolutePath else null
+    }
+
+    fun getActiveUserAgent(context: Context, mediaPlatform: MediaPlatform): String? {
+        val repo = SettingsRepository(context)
+        if (!repo.isUseCookiesEnabled()) return null
+        val accountPlatform = platformForMedia(mediaPlatform) ?: return null
+        val file = cookieFile(context, accountPlatform)
+        if (!file.isFile || file.length() <= 0L) return null
+        return repo.loadAccountUserAgent(accountPlatform)
+    }
+
+    fun parseNetscapeCookies(content: String): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        content.lineSequence().forEach { line ->
+            val trimmed = line.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) return@forEach
+            val cols = trimmed.split('\t')
+            if (cols.size >= 7) {
+                val name = cols[5].trim()
+                val value = cols[6].trim()
+                if (name.isNotEmpty() && value.isNotEmpty()) {
+                    result[name] = value
+                }
+            }
+        }
+        return result
+    }
+
+    fun readSavedCookiesMap(context: Context, platform: SocialAccountPlatform): Map<String, String> {
+        if (!SettingsRepository(context).isUseCookiesEnabled()) return emptyMap()
+        val file = cookieFile(context, platform)
+        if (!file.isFile || file.length() <= 0L) return emptyMap()
+        return runCatching {
+            parseNetscapeCookies(file.readText(Charsets.UTF_8))
+        }.getOrDefault(emptyMap())
     }
 }

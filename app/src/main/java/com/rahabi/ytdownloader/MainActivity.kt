@@ -12,6 +12,7 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.rahabi.ytdownloader.service.DownloadService
 import com.rahabi.ytdownloader.ui.MainScreen
 import com.rahabi.ytdownloader.ui.MainViewModel
 import com.rahabi.ytdownloader.ui.theme.RahabiYtTheme
@@ -27,7 +28,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestNotificationPermissionIfNeeded()
-        handleShareIntent(intent)
+        handleIncomingIntent(intent)
 
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -40,10 +41,13 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleShareIntent(intent)
+        handleIncomingIntent(intent)
     }
 
-    private fun handleShareIntent(intent: Intent?) {
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(DownloadService.EXTRA_OPEN_UPDATE_DIALOG, false) == true) {
+            viewModel.reopenUpdateDialog()
+        }
         if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
             viewModel.applySharedText(sharedText)

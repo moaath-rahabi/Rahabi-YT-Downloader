@@ -102,4 +102,19 @@ class CookieStoreTest {
         assertNull(CookieStore.platformForMedia(MediaPlatform.VIMEO))
         assertNull(CookieStore.platformForMedia(MediaPlatform.OTHER))
     }
+
+    @Test
+    fun parseNetscapeCookies_roundTripsFormattedCookiesAndInstagramDomains() {
+        assertTrue(SocialAccountPlatform.INSTAGRAM.netscapeDomains.contains("i.instagram.com"))
+        assertTrue(SocialAccountPlatform.INSTAGRAM.netscapeDomains.contains(".instagram.com"))
+
+        val formatted = CookieStore.formatNetscapeCookies(
+            domains = SocialAccountPlatform.INSTAGRAM.netscapeDomains,
+            cookies = mapOf("sessionid" to "sess_abc", "csrftoken" to "csrf_xyz"),
+            expiryEpochSeconds = 1900000000L
+        )
+        val parsed = CookieStore.parseNetscapeCookies(formatted)
+        assertEquals("sess_abc", parsed["sessionid"])
+        assertEquals("csrf_xyz", parsed["csrftoken"])
+    }
 }

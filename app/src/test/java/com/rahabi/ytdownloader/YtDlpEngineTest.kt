@@ -256,6 +256,8 @@ class YtDlpEngineTest {
         assertEquals(MediaPlatform.REDDIT, YtDlpEngine.detectPlatform("https://www.reddit.com/r/kotlin/comments/123/demo/"))
         assertEquals(MediaPlatform.VIMEO, YtDlpEngine.detectPlatform("https://vimeo.com/1234567"))
         assertEquals(MediaPlatform.SOUNDCLOUD, YtDlpEngine.detectPlatform("https://soundcloud.com/artist/track"))
+        assertEquals(MediaPlatform.DAILYMOTION, YtDlpEngine.detectPlatform("https://www.dailymotion.com/video/x8abcde"))
+        assertEquals(MediaPlatform.DAILYMOTION, YtDlpEngine.detectPlatform("https://dai.ly/x8abcde"))
         assertEquals(MediaPlatform.OTHER, YtDlpEngine.detectPlatform("https://example.com/clip.mp4"))
     }
 
@@ -355,5 +357,36 @@ class YtDlpEngineTest {
         assertFalse(YtDlpEngine.isAuthRequiredError(null))
         assertFalse(YtDlpEngine.isAuthRequiredError("Unable to resolve host www.youtube.com: No address associated"))
         assertFalse(YtDlpEngine.isAuthRequiredError("Socket timed out after 15 seconds"))
+    }
+
+    @Test
+    fun requestArgsBuilders_supportCustomExtractorArgsAndUserAgent() {
+        val ua = "Mozilla/5.0 (Linux; Android 15) Chrome/131.0 Mobile Safari/537.36"
+        val metaArgs = YtDlpEngine.buildMetadataRequestArgs(
+            isYouTube = false,
+            cookiesFilePath = "/tmp/ig.txt",
+            extractorArgs = "instagram:app_id=ios",
+            userAgent = ua
+        )
+        assertTrue(metaArgs.any { it.first == "--extractor-args" && it.second == "instagram:app_id=ios" })
+        assertTrue(metaArgs.any { it.first == "--user-agent" && it.second == ua })
+
+        val dlArgs = YtDlpEngine.buildRequestArgs(
+            outputTemplate = "/tmp/%(title)s.%(ext)s",
+            mode = DownloadMode.SINGLE_VIDEO,
+            quality = QualityPreset.COMPATIBLE_1080,
+            includeSubtitles = false,
+            cookiesFilePath = "/tmp/ig.txt",
+            extractorArgs = "youtube:player_client=tv_embedded",
+            userAgent = ua
+        )
+        assertTrue(dlArgs.any { it.first == "--extractor-args" && it.second == "youtube:player_client=tv_embedded" })
+        assertTrue(dlArgs.any { it.first == "--user-agent" && it.second == ua })
+    }
+
+    @Test
+    fun isNoVideoPostError_identifiesInstagramPhotoOnlyError() {
+        assertTrue(YtDlpEngine.isNoVideoPostError("ERROR: [Instagram] DhVq1j6IrIg: There is no video in this post"))
+        assertFalse(YtDlpEngine.isNoVideoPostError("ERROR: [Instagram] Login required"))
     }
 }

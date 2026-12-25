@@ -19,6 +19,11 @@ enum class AudioBitrate(val kbps: Int, val ytDlpArg: String, val label: String) 
     KBPS_128(128, "128K", "128kbps")
 }
 
+enum class YtDlpChannel {
+    NIGHTLY,
+    STABLE
+}
+
 enum class MediaPlatform(val displayName: String, val colorHex: Long) {
     YOUTUBE("YouTube", 0xFFFF0033),
     FACEBOOK("Facebook", 0xFF1877F2),
@@ -28,6 +33,7 @@ enum class MediaPlatform(val displayName: String, val colorHex: Long) {
     REDDIT("Reddit", 0xFFFF4500),
     VIMEO("Vimeo", 0xFF1AB7EA),
     SOUNDCLOUD("SoundCloud", 0xFFFF5500),
+    DAILYMOTION("Dailymotion", 0xFF0066DC),
     OTHER("Web Video", 0xFF00E699)
 }
 
@@ -51,7 +57,7 @@ enum class SocialAccountPlatform(
             "https://instagram.com",
             "https://i.instagram.com"
         ),
-        netscapeDomains = listOf(".instagram.com"),
+        netscapeDomains = listOf(".instagram.com", "i.instagram.com", "www.instagram.com"),
         requiredAuthCookies = setOf("sessionid"),
         anyAuthCookies = emptySet()
     ),
@@ -153,8 +159,12 @@ data class VideoPreview(
     val thumbnailUrl: String?,
     val options: List<QualityOption>,
     val playlistItemCount: Int = 0,
-    val platform: MediaPlatform = MediaPlatform.OTHER
-)
+    val platform: MediaPlatform = MediaPlatform.OTHER,
+    val photoUrls: List<String> = emptyList()
+) {
+    val isPhotoPost: Boolean
+        get() = photoUrls.isNotEmpty()
+}
 
 data class DownloadTask(
     val id: String,
@@ -183,6 +193,7 @@ data class DownloadTask(
     val savedFileName: String? = null,
     val savedUriString: String? = null,
     val savedMimeType: String? = null,
+    val directMediaUrls: List<String> = emptyList(),
     val createdAt: Long = System.currentTimeMillis()
 ) {
     val isRunning: Boolean
@@ -198,7 +209,12 @@ data class AppSettings(
     val includeSubtitles: Boolean = false,
     val language: AppLanguage = AppLanguage.AR,
     val darkTheme: Boolean = true,
-    val useCookies: Boolean = true
+    val useCookies: Boolean = true,
+    val ytDlpChannel: YtDlpChannel = YtDlpChannel.NIGHTLY,
+    val autoUpdateEngine: Boolean = true,
+    val autoCheckAppUpdates: Boolean = true,
+    val wifiOnlyDownloads: Boolean = false,
+    val clipboardAutoDetect: Boolean = true
 )
 
 data class HistoryEntry(

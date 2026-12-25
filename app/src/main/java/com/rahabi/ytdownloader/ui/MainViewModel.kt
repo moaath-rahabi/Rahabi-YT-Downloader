@@ -6,7 +6,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rahabi.ytdownloader.BuildConfig
 import com.rahabi.ytdownloader.data.SettingsRepository
-import com.rahabi.ytdownloader.engine.AppUpdateInfo
 import com.rahabi.ytdownloader.engine.AppUpdater
 import com.rahabi.ytdownloader.engine.CookieStore
 import com.rahabi.ytdownloader.engine.WhatsAppStatusStore
@@ -28,6 +27,8 @@ import com.rahabi.ytdownloader.model.VideoPreview
 import com.rahabi.ytdownloader.model.WhatsAppSource
 import com.rahabi.ytdownloader.model.WhatsAppStatusFilter
 import com.rahabi.ytdownloader.model.WhatsAppStatusItem
+import com.rahabi.ytdownloader.model.YtDlpChannel
+import com.rahabi.ytdownloader.service.AppUpdateUiState
 import com.rahabi.ytdownloader.service.DownloadService
 import com.rahabi.ytdownloader.service.DownloadStateHolder
 import com.yausername.youtubedl_android.YoutubeDL
@@ -40,7 +41,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.util.UUID
 
 data class WhatsAppStatusUiState(
@@ -59,19 +59,6 @@ data class WhatsAppStatusUiState(
             WhatsAppStatusFilter.VIDEOS -> items.filter { it.isVideo }
         }
 }
-
-data class AppUpdateUiState(
-    val isChecking: Boolean = false,
-    val availableUpdate: AppUpdateInfo? = null,
-    val isDownloading: Boolean = false,
-    val downloadProgress: Float = 0f,
-    val downloadedBytes: Long = 0L,
-    val totalBytes: Long = 0L,
-    val downloadedApkFile: File? = null,
-    val needsInstallPermission: Boolean = false,
-    val statusMessage: String? = null,
-    val errorMessage: String? = null
-)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -113,11 +100,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _previewError = MutableStateFlow<String?>(null)
     val previewError: StateFlow<String?> = _previewError.asStateFlow()
 
-    private val _isUpdatingEngine = MutableStateFlow(false)
-    val isUpdatingEngine: StateFlow<Boolean> = _isUpdatingEngine.asStateFlow()
+    val isUpdatingEngine: StateFlow<Boolean> = DownloadStateHolder.isUpdatingEngine
+    val updateState: StateFlow<AppUpdateUiState> = DownloadStateHolder.appUpdateState
 
-    private val _updateState = MutableStateFlow(AppUpdateUiState())
-    val updateState: StateFlow<AppUpdateUiState> = _updateState.asStateFlow()
+    private val _cacheSizeBytes = MutableStateFlow(0L)
+    val cacheSizeBytes: StateFlow<Long> = _cacheSizeBytes.asStateFlow()
 
     private val _bannerMessage = MutableStateFlow<String?>(null)
     val bannerMessage: StateFlow<String?> = _bannerMessage.asStateFlow()
@@ -140,17 +127,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val logs: StateFlow<List<String>> = DownloadStateHolder.logs
 
     private var previewJob: Job? = null
-    private var updateDownloadJob: Job? = null
 
     init {
         DownloadStateHolder.hydrateTasks(repo.loadPendingTasks())
-        AppUpdater.cleanupOldUpdates(getApplication())
+        AppUpdater.cleanupInstalledUpdates(getApplication(), BuildConfig.VERSION_NAME)
+        refreshCacheSize()
+
+        viewModelScope.launch {
+            DownloadStateHolder.engineUpdateEvents.collect { event ->
+                val strings = stringsFor(_settings.value.language)
+                if (event.errorMessage != null) {
+                    if (!event.silent) {
+                        _bannerMessage.value = "${strings.engineUpdateFailed} (${event.errorMessage})"
+                    }
+                } else {
+                    val msg = when (event.status) {
+                        YoutubeDL.UpdateStatus.DONE -> strings.engineUpdated
+                        YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE, null -> strings.engineUpToDate
+                    }
+                    if (event.status == YoutubeDL.UpdateStatus.DONE) {
+                        YtDlpEngine.clearPreviewCache()
+                        _bannerMessage.value = msg
+                    } else if (!event.silent) {
+                        _bannerMessage.value = msg
+                    }
+                    if (event.retryPreviewOnSuccess && _urlInput.value.isNotBlank()) {
+                        fetchPreview()
+                    }
+                }
+            }
+        }
+
         viewModelScope.launch {
             runCatching { YtDlpEngine.ensureInitialized(getApplication()) }
                 .onSuccess {
-                    val twentyFourHoursMs = 24L * 60L * 60L * 1000L
-                    if (System.currentTimeMillis() - repo.loadLastEngineUpdateMs() >= twentyFourHoursMs) {
-                        updateYtDlp(silent = true)
+                    if (_settings.value.autoUpdateEngine) {
+                        val twentyFourHoursMs = 24L * 60L * 60L * 1000L
+                        if (System.currentTimeMillis() - repo.loadLastEngineUpdateMs() >= twentyFourHoursMs) {
+                            updateYtDlp(silent = true)
+                        }
                     }
                 }
         }
@@ -161,9 +176,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        val twelveHoursMs = 12L * 60L * 60L * 1000L
-        if (System.currentTimeMillis() - repo.loadLastUpdateCheckMs() >= twelveHoursMs) {
-            checkForAppUpdate(manual = false)
+        if (_settings.value.autoCheckAppUpdates) {
+            val twelveHoursMs = 12L * 60L * 60L * 1000L
+            if (System.currentTimeMillis() - repo.loadLastUpdateCheckMs() >= twelveHoursMs) {
+                checkForAppUpdate(manual = false)
+            }
         }
     }
 
@@ -282,7 +299,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _previewError.value = null
             }.onFailure { err ->
                 if (err is CancellationException) throw err
-                _previewError.value = err.localizedMessage ?: "Failed to fetch info"
+                val rawErr = err.localizedMessage ?: err.message ?: "Failed to fetch info"
+                _previewError.value = if (YtDlpEngine.isNoVideoPostError(rawErr)) {
+                    strings.noVideoPhotoPostHint
+                } else {
+                    rawErr
+                }
             }
             _isLoadingPreview.value = false
             _isLoadingSizes.value = false
@@ -353,9 +375,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         YtDlpEngine.clearPreviewCache()
     }
 
-    fun savePlatformCookies(platform: SocialAccountPlatform): Boolean {
+    fun setYtDlpChannel(channel: YtDlpChannel) {
+        updateSettings { it.copy(ytDlpChannel = channel) }
+    }
+
+    fun setAutoUpdateEngine(enabled: Boolean) {
+        updateSettings { it.copy(autoUpdateEngine = enabled) }
+    }
+
+    fun setAutoCheckAppUpdates(enabled: Boolean) {
+        updateSettings { it.copy(autoCheckAppUpdates = enabled) }
+    }
+
+    fun setWifiOnlyDownloads(enabled: Boolean) {
+        updateSettings { it.copy(wifiOnlyDownloads = enabled) }
+    }
+
+    fun setClipboardAutoDetect(enabled: Boolean) {
+        updateSettings { it.copy(clipboardAutoDetect = enabled) }
+    }
+
+    fun refreshCacheSize() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _cacheSizeBytes.value = YtDlpEngine.calculateCacheSizeBytes(getApplication())
+        }
+    }
+
+    fun clearAppCache() {
         val strings = stringsFor(_settings.value.language)
-        val result = CookieStore.saveCookiesFromWebView(getApplication(), platform)
+        val activeTaskIds = DownloadStateHolder.tasks.value
+            .filter { it.isRunning || it.status == TaskStatus.QUEUED || it.status == TaskStatus.PAUSED }
+            .map { it.id }
+            .toSet()
+        viewModelScope.launch(Dispatchers.IO) {
+            val freed = YtDlpEngine.clearCachesAndTempFiles(getApplication(), activeTaskIds)
+            val remaining = YtDlpEngine.calculateCacheSizeBytes(getApplication())
+            _cacheSizeBytes.value = remaining
+            val freedStr = YtDlpEngine.formatBytes(freed)
+            _bannerMessage.value = if (freedStr.isNotEmpty()) {
+                "${strings.cacheClearedToast} ($freedStr)"
+            } else {
+                strings.cacheClearedToast
+            }
+        }
+    }
+
+    fun savePlatformCookies(platform: SocialAccountPlatform, userAgent: String? = null): Boolean {
+        val strings = stringsFor(_settings.value.language)
+        val result = CookieStore.saveCookiesFromWebView(getApplication(), platform, userAgent)
         if (!result.success) {
             _bannerMessage.value = strings.accountNoCookiesFound
             return false
@@ -393,6 +460,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val currentSettings = _settings.value
         val currentPreview = _preview.value?.takeIf { it.url == extracted }
         val chosenOption = currentPreview?.options?.firstOrNull { it.id == _selectedOptionId.value }
+
+        if (currentPreview?.isPhotoPost == true) {
+            val photoCount = currentPreview.photoUrls.size
+            val photoTask = DownloadTask(
+                id = "task_${UUID.randomUUID()}",
+                url = extracted,
+                title = currentPreview.title,
+                thumbnailUrl = currentPreview.thumbnailUrl ?: currentPreview.photoUrls.firstOrNull(),
+                mode = DownloadMode.SINGLE_VIDEO,
+                quality = currentSettings.defaultQuality,
+                qualityLabel = chosenOption?.label ?: "$photoCount ${strings.photosCountLabel}",
+                audioBitrate = currentSettings.audioBitrate,
+                durationSeconds = 0L,
+                platform = currentPreview.platform,
+                includeSubtitles = false,
+                directMediaUrls = currentPreview.photoUrls,
+                status = TaskStatus.QUEUED,
+                currentLine = strings.statusQueued
+            )
+            DownloadStateHolder.enqueueTask(photoTask)
+            repo.savePendingTasks(DownloadStateHolder.tasks.value)
+            DownloadService.processQueue(getApplication())
+            _bannerMessage.value = strings.addedToQueue
+            onEnqueued()
+            return
+        }
 
         val effectiveMode = if (chosenOption?.isAudioOnly == true) {
             DownloadMode.AUDIO_MP3
@@ -586,48 +679,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateYtDlp(silent: Boolean = false, retryPreviewOnSuccess: Boolean = false) {
-        if (_isUpdatingEngine.value) return
+        if (isUpdatingEngine.value) return
         val strings = stringsFor(_settings.value.language)
-        _isUpdatingEngine.value = true
         if (!silent) {
             _bannerMessage.value = strings.updatingEngine
         }
-
-        viewModelScope.launch {
-            runCatching {
-                YtDlpEngine.updateEngine(getApplication())
-            }.onSuccess { status ->
-                repo.saveLastEngineUpdateMs(System.currentTimeMillis())
-                val msg = when (status) {
-                    YoutubeDL.UpdateStatus.DONE -> strings.engineUpdated
-                    YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE, null -> strings.engineUpToDate
-                }
-                if (status == YoutubeDL.UpdateStatus.DONE) {
-                    YtDlpEngine.clearPreviewCache()
-                    _bannerMessage.value = msg
-                } else if (!silent) {
-                    _bannerMessage.value = msg
-                }
-                DownloadStateHolder.appendLog(msg)
-                _isUpdatingEngine.value = false
-                if (retryPreviewOnSuccess && _urlInput.value.isNotBlank()) {
-                    fetchPreview()
-                }
-            }.onFailure { err ->
-                val msg = "${strings.engineUpdateFailed} (${err.localizedMessage ?: "error"})"
-                if (!silent) {
-                    _bannerMessage.value = msg
-                }
-                DownloadStateHolder.appendLog(msg)
-                _isUpdatingEngine.value = false
-            }
-        }
+        DownloadService.startEngineUpdate(
+            context = getApplication(),
+            silent = silent,
+            retryPreview = retryPreviewOnSuccess
+        )
     }
 
     fun checkForAppUpdate(manual: Boolean = true) {
-        if (_updateState.value.isChecking || _updateState.value.isDownloading) return
+        val current = updateState.value
+        if (current.isChecking || current.isDownloading) return
         val strings = stringsFor(_settings.value.language)
-        _updateState.update {
+        DownloadStateHolder.updateAppUpdateState {
             it.copy(
                 isChecking = true,
                 statusMessage = null,
@@ -641,23 +709,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }.onSuccess { latest ->
                 repo.saveLastUpdateCheckMs(System.currentTimeMillis())
                 if (latest != null && AppUpdater.isRemoteNewer(BuildConfig.VERSION_NAME, latest.tagName)) {
-                    _updateState.update {
+                    val cachedApk = AppUpdater.findDownloadedApk(getApplication(), latest.versionName)
+                    val pendingBytes = if (cachedApk == null) {
+                        AppUpdater.findPendingTempBytes(getApplication(), latest.versionName)
+                    } else 0L
+                    val total = latest.apkSizeBytes.coerceAtLeast(0L)
+                    val pct = when {
+                        cachedApk != null -> 1f
+                        total > 0L && pendingBytes > 0L -> (pendingBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                        else -> 0f
+                    }
+                    DownloadStateHolder.updateAppUpdateState {
                         it.copy(
                             isChecking = false,
                             availableUpdate = latest,
-                            downloadedApkFile = null,
-                            downloadProgress = 0f,
-                            downloadedBytes = 0L,
-                            totalBytes = latest.apkSizeBytes,
+                            isDownloading = false,
+                            isPaused = cachedApk == null && pendingBytes > 0L,
+                            dialogDismissed = false,
+                            downloadedApkFile = cachedApk,
+                            downloadProgress = pct,
+                            downloadedBytes = cachedApk?.length() ?: pendingBytes,
+                            totalBytes = cachedApk?.length() ?: total,
+                            needsInstallPermission = cachedApk != null && !AppUpdater.canInstallPackages(getApplication()),
                             statusMessage = null,
                             errorMessage = null
                         )
                     }
                 } else {
-                    _updateState.update {
+                    DownloadStateHolder.updateAppUpdateState {
                         it.copy(
                             isChecking = false,
                             availableUpdate = null,
+                            isPaused = false,
+                            dialogDismissed = false,
                             statusMessage = if (manual) strings.appUpToDate else null
                         )
                     }
@@ -667,7 +751,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }.onFailure { err ->
                 if (err is CancellationException) throw err
-                _updateState.update {
+                DownloadStateHolder.updateAppUpdateState {
                     it.copy(
                         isChecking = false,
                         errorMessage = if (manual) strings.appUpdateCheckFailed else null
@@ -681,70 +765,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startAppUpdateDownload() {
-        val update = _updateState.value.availableUpdate ?: return
-        if (_updateState.value.isDownloading) return
+        val current = updateState.value
+        if (current.availableUpdate == null || current.isDownloading) return
+        DownloadStateHolder.updateAppUpdateState { it.copy(dialogDismissed = false, errorMessage = null) }
+        DownloadService.startAppUpdateDownload(getApplication())
+    }
 
-        updateDownloadJob?.cancel()
-        _updateState.update {
-            it.copy(
-                isDownloading = true,
-                downloadProgress = 0f,
-                downloadedBytes = 0L,
-                totalBytes = update.apkSizeBytes,
-                downloadedApkFile = null,
-                needsInstallPermission = false,
-                errorMessage = null
-            )
-        }
+    fun pauseAppUpdateDownload() {
+        DownloadService.pauseAppUpdateDownload(getApplication())
+    }
 
-        updateDownloadJob = viewModelScope.launch {
-            runCatching {
-                AppUpdater.downloadUpdateApk(getApplication(), update) { downloaded, total ->
-                    val pct = if (total > 0L) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
-                    _updateState.update {
-                        it.copy(
-                            downloadedBytes = downloaded,
-                            totalBytes = if (total > 0L) total else it.totalBytes,
-                            downloadProgress = pct
-                        )
-                    }
-                }
-            }.onSuccess { apkFile ->
-                val canInstall = AppUpdater.canInstallPackages(getApplication())
-                _updateState.update {
-                    it.copy(
-                        isDownloading = false,
-                        downloadProgress = 1f,
-                        downloadedApkFile = apkFile,
-                        needsInstallPermission = !canInstall,
-                        errorMessage = null
-                    )
-                }
-            }.onFailure { err ->
-                if (err is CancellationException) return@onFailure
-                _updateState.update {
-                    it.copy(
-                        isDownloading = false,
-                        errorMessage = err.localizedMessage ?: "Failed to download update"
-                    )
-                }
-            }
+    fun cancelAppUpdateDownload() {
+        DownloadService.cancelAppUpdateDownload(getApplication())
+    }
+
+    fun minimizeUpdateDialog() {
+        DownloadStateHolder.updateAppUpdateState { it.copy(dialogDismissed = true) }
+    }
+
+    fun reopenUpdateDialog() {
+        if (updateState.value.availableUpdate != null) {
+            DownloadStateHolder.updateAppUpdateState { it.copy(dialogDismissed = false) }
         }
     }
 
     fun refreshInstallPermissionState() {
-        if (_updateState.value.downloadedApkFile != null) {
+        if (updateState.value.downloadedApkFile != null) {
             val canInstall = AppUpdater.canInstallPackages(getApplication())
-            _updateState.update { it.copy(needsInstallPermission = !canInstall) }
+            DownloadStateHolder.updateAppUpdateState { it.copy(needsInstallPermission = !canInstall) }
         }
     }
 
     fun dismissUpdateDialog() {
-        updateDownloadJob?.cancel()
-        _updateState.update {
+        val current = updateState.value
+        if (current.isDownloading || current.isPaused || current.downloadedApkFile != null) {
+            minimizeUpdateDialog()
+            return
+        }
+        DownloadStateHolder.updateAppUpdateState {
             it.copy(
                 availableUpdate = null,
                 isDownloading = false,
+                isPaused = false,
+                dialogDismissed = false,
                 downloadProgress = 0f,
                 downloadedBytes = 0L,
                 downloadedApkFile = null,

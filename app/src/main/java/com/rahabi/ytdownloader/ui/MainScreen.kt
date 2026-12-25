@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
@@ -67,6 +68,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Checkbox
@@ -169,6 +171,7 @@ fun MainScreen(viewModel: MainViewModel) {
     val history by viewModel.history.collectAsStateWithLifecycle()
     val isUpdating by viewModel.isUpdatingEngine.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
     val bannerMessage by viewModel.bannerMessage.collectAsStateWithLifecycle()
     val linkedAccounts by viewModel.linkedAccounts.collectAsStateWithLifecycle()
     val whatsAppState by viewModel.whatsAppState.collectAsStateWithLifecycle()
@@ -211,6 +214,12 @@ fun MainScreen(viewModel: MainViewModel) {
         }
     }
 
+    LaunchedEffect(showAboutScreen) {
+        if (showAboutScreen) {
+            viewModel.refreshCacheSize()
+        }
+    }
+
     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
         val loginPlatform = activeLoginPlatform
         if (loginPlatform != null) {
@@ -218,21 +227,28 @@ fun MainScreen(viewModel: MainViewModel) {
                 platform = loginPlatform,
                 strings = strings,
                 horizontalPad = horizontalPad,
-                onSaveSession = { viewModel.savePlatformCookies(loginPlatform) },
+                onSaveSession = { userAgent -> viewModel.savePlatformCookies(loginPlatform, userAgent) },
                 onBack = { activeLoginPlatform = null }
             )
         } else if (showAboutScreen) {
             AboutScreen(
                 strings = strings,
-                language = settings.language,
+                settings = settings,
                 horizontalPad = horizontalPad,
                 updateState = updateState,
                 isUpdatingEngine = isUpdating,
-                useCookies = settings.useCookies,
+                cacheSizeBytes = cacheSizeBytes,
                 linkedAccounts = linkedAccounts,
                 onBack = { showAboutScreen = false },
                 onCheckAppUpdate = { viewModel.checkForAppUpdate(manual = true) },
+                onReopenUpdateDialog = viewModel::reopenUpdateDialog,
                 onUpdateEngine = { viewModel.updateYtDlp(silent = false) },
+                onSelectYtDlpChannel = viewModel::setYtDlpChannel,
+                onToggleAutoUpdateEngine = viewModel::setAutoUpdateEngine,
+                onToggleAutoCheckAppUpdates = viewModel::setAutoCheckAppUpdates,
+                onToggleWifiOnly = viewModel::setWifiOnlyDownloads,
+                onToggleClipboardAutoDetect = viewModel::setClipboardAutoDetect,
+                onClearCache = viewModel::clearAppCache,
                 onToggleUseCookies = viewModel::setUseCookies,
                 onConnectAccount = { activeLoginPlatform = it },
                 onDisconnectAccount = viewModel::disconnectPlatform
@@ -286,6 +302,61 @@ fun MainScreen(viewModel: MainViewModel) {
                             .fillMaxSize()
                             .widthIn(max = 640.dp)
                     ) {
+                        val showBgUpdateBar = updateState.availableUpdate != null &&
+                            updateState.dialogDismissed &&
+                            (updateState.isDownloading || updateState.isPaused || updateState.downloadedApkFile != null)
+                        AnimatedVisibility(
+                            visible = showBgUpdateBar,
+                            enter = fadeIn(tween(200)),
+                            exit = fadeOut(tween(200))
+                        ) {
+                            updateState.availableUpdate?.let { pending ->
+                                val pct = (updateState.downloadProgress * 100f).toInt().coerceIn(0, 100)
+                                val label = when {
+                                    updateState.downloadedApkFile != null -> "${strings.updateReadyBgBanner} (v${pending.versionName})"
+                                    updateState.isDownloading -> "${strings.updateDownloadingBgBanner} · $pct%"
+                                    else -> "${strings.updatePausedBgBanner} ($pct%)"
+                                }
+                                Surface(
+                                    onClick = viewModel::reopenUpdateDialog,
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = colors.emeraldTint,
+                                    border = BorderStroke(1.dp, colors.emeraldBorder),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = horizontalPad, vertical = 6.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.SystemUpdateAlt,
+                                                contentDescription = null,
+                                                tint = colors.emerald,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = colors.emerald,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        if (updateState.isDownloading || updateState.isPaused) {
+                                            EmeraldProgressBar(progress = updateState.downloadProgress, height = 4.dp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         AnimatedVisibility(
                             visible = bannerMessage != null,
                             enter = fadeIn(tween(200)),
@@ -404,11 +475,14 @@ fun MainScreen(viewModel: MainViewModel) {
             )
         }
 
-        if (updateState.availableUpdate != null) {
+        if (updateState.availableUpdate != null && !updateState.dialogDismissed) {
             AppUpdateDialog(
                 strings = strings,
                 updateState = updateState,
                 onStartDownload = viewModel::startAppUpdateDownload,
+                onPauseDownload = viewModel::pauseAppUpdateDownload,
+                onCancelDownload = viewModel::cancelAppUpdateDownload,
+                onMinimize = viewModel::minimizeUpdateDialog,
                 onRefreshPermission = viewModel::refreshInstallPermissionState,
                 onDismiss = viewModel::dismissUpdateDialog
             )
@@ -457,6 +531,10 @@ private fun DownloadTabContent(
     var clipboardSocialUrl by remember { mutableStateOf<String?>(null) }
 
     fun scanClipboardForSupportedLink() {
+        if (!settings.clipboardAutoDetect) {
+            clipboardSocialUrl = null
+            return
+        }
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         val clip = cm?.primaryClip?.getItemAt(0)?.text?.toString()
         val found = clip?.let { YtDlpEngine.extractFirstUrl(it) }
@@ -464,11 +542,11 @@ private fun DownloadTabContent(
         clipboardSocialUrl = found
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(settings.clipboardAutoDetect) {
         scanClipboardForSupportedLink()
     }
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, settings.clipboardAutoDetect) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 scanClipboardForSupportedLink()
@@ -842,10 +920,10 @@ private fun DownloadTabContent(
                                 )
                             } else {
                                 Icon(
-                                    imageVector = if (info.playlistItemCount > 0) {
-                                        Icons.AutoMirrored.Filled.PlaylistPlay
-                                    } else {
-                                        Icons.Default.PlayArrow
+                                    imageVector = when {
+                                        info.playlistItemCount > 0 -> Icons.AutoMirrored.Filled.PlaylistPlay
+                                        info.isPhotoPost -> Icons.Default.Image
+                                        else -> Icons.Default.PlayArrow
                                     },
                                     contentDescription = null,
                                     tint = colors.emerald,
@@ -857,6 +935,7 @@ private fun DownloadTabContent(
 
                             val badgeText = when {
                                 info.playlistItemCount > 0 -> "${info.playlistItemCount}"
+                                info.isPhotoPost -> "${info.photoUrls.size}"
                                 info.durationSeconds > 0L -> YtDlpEngine.formatDuration(info.durationSeconds)
                                 else -> ""
                             }
@@ -1833,16 +1912,18 @@ private fun LibraryTabContent(
     val context = LocalContext.current
     val colors = MaterialTheme.rahabiColors
     var searchQuery by remember { mutableStateOf("") }
-    var filterTab by remember { mutableIntStateOf(0) } // 0: All, 1: Videos, 2: Audio
+    var filterTab by remember { mutableIntStateOf(0) } // 0: All, 1: Videos, 2: Audio, 3: Photos
 
     val totalBytes = remember(history) { history.sumOf { it.fileSizeBytes.coerceAtLeast(0L) } }
     val filtered = remember(history, searchQuery, filterTab) {
         val q = searchQuery.trim().lowercase()
         history.filter { item ->
             val isAudio = item.mode == DownloadMode.AUDIO_MP3 || item.mimeType.startsWith("audio/")
+            val isImage = item.mimeType.startsWith("image/")
             val catOk = when (filterTab) {
-                1 -> !isAudio
+                1 -> !isAudio && !isImage
                 2 -> isAudio
+                3 -> isImage
                 else -> true
             }
             val searchOk = q.isEmpty() ||
@@ -1920,7 +2001,12 @@ private fun LibraryTabContent(
 
         item(key = "lib_filter") {
             RahabiSegmentedControl(
-                options = listOf(strings.libraryFilterAll, strings.libraryFilterVideos, strings.libraryFilterAudio),
+                options = listOf(
+                    strings.libraryFilterAll,
+                    strings.libraryFilterVideos,
+                    strings.libraryFilterAudio,
+                    strings.libraryFilterPhotos
+                ),
                 selectedIndex = filterTab,
                 onSelect = { filterTab = it }
             )
@@ -2030,19 +2116,25 @@ private fun LibraryMediaCard(
                     .clip(RoundedCornerShape(10.dp))
                     .background(colors.elevatedSurface)
             ) {
-                if (!item.thumbnailUrl.isNullOrBlank()) {
+                val isImageItem = item.mimeType.startsWith("image/")
+                val thumbModel: Any? = when {
+                    !item.thumbnailUrl.isNullOrBlank() -> item.thumbnailUrl
+                    isImageItem && item.uriString.isNotBlank() -> Uri.parse(item.uriString)
+                    else -> null
+                }
+                if (thumbModel != null) {
                     AsyncImage(
-                        model = item.thumbnailUrl,
+                        model = thumbModel,
                         contentDescription = item.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
                     Icon(
-                        imageVector = if (item.mode == DownloadMode.AUDIO_MP3) {
-                            Icons.Default.AudioFile
-                        } else {
-                            Icons.Default.PlayArrow
+                        imageVector = when {
+                            item.mode == DownloadMode.AUDIO_MP3 -> Icons.Default.AudioFile
+                            isImageItem -> Icons.Default.Image
+                            else -> Icons.Default.PlayArrow
                         },
                         contentDescription = null,
                         tint = colors.emerald,
@@ -2115,7 +2207,7 @@ private fun LibraryMediaCard(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 CircularIconAction(
-                    icon = Icons.Default.PlayArrow,
+                    icon = if (item.mimeType.startsWith("image/")) Icons.Default.Image else Icons.Default.PlayArrow,
                     contentDescription = strings.openFile,
                     tint = colors.onEmerald,
                     containerColor = colors.emerald,

@@ -12,6 +12,7 @@ import com.rahabi.ytdownloader.model.QualityPreset
 import com.rahabi.ytdownloader.model.SocialAccountPlatform
 import com.rahabi.ytdownloader.model.TaskStatus
 import com.rahabi.ytdownloader.model.WhatsAppSource
+import com.rahabi.ytdownloader.model.YtDlpChannel
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -35,6 +36,13 @@ class SettingsRepository(context: Context) {
         val subs = prefs.getBoolean(KEY_SUBTITLES, false)
         val dark = prefs.getBoolean(KEY_DARK_THEME, true)
         val useCookies = prefs.getBoolean(KEY_USE_COOKIES, true)
+        val channel = prefs.getString(KEY_YTDLP_CHANNEL, YtDlpChannel.NIGHTLY.name)
+            ?.let { runCatching { YtDlpChannel.valueOf(it) }.getOrNull() }
+            ?: YtDlpChannel.NIGHTLY
+        val autoUpdateEngine = prefs.getBoolean(KEY_AUTO_UPDATE_ENGINE, true)
+        val autoCheckAppUpdates = prefs.getBoolean(KEY_AUTO_CHECK_APP_UPDATES, true)
+        val wifiOnly = prefs.getBoolean(KEY_WIFI_ONLY, false)
+        val clipboardAuto = prefs.getBoolean(KEY_CLIPBOARD_AUTO, true)
         return AppSettings(
             defaultMode = mode,
             defaultQuality = quality,
@@ -42,7 +50,12 @@ class SettingsRepository(context: Context) {
             includeSubtitles = subs,
             language = lang,
             darkTheme = dark,
-            useCookies = useCookies
+            useCookies = useCookies,
+            ytDlpChannel = channel,
+            autoUpdateEngine = autoUpdateEngine,
+            autoCheckAppUpdates = autoCheckAppUpdates,
+            wifiOnlyDownloads = wifiOnly,
+            clipboardAutoDetect = clipboardAuto
         )
     }
 
@@ -55,10 +68,39 @@ class SettingsRepository(context: Context) {
             .putString(KEY_LANG, settings.language.name)
             .putBoolean(KEY_DARK_THEME, settings.darkTheme)
             .putBoolean(KEY_USE_COOKIES, settings.useCookies)
+            .putString(KEY_YTDLP_CHANNEL, settings.ytDlpChannel.name)
+            .putBoolean(KEY_AUTO_UPDATE_ENGINE, settings.autoUpdateEngine)
+            .putBoolean(KEY_AUTO_CHECK_APP_UPDATES, settings.autoCheckAppUpdates)
+            .putBoolean(KEY_WIFI_ONLY, settings.wifiOnlyDownloads)
+            .putBoolean(KEY_CLIPBOARD_AUTO, settings.clipboardAutoDetect)
             .apply()
     }
 
     fun isUseCookiesEnabled(): Boolean = prefs.getBoolean(KEY_USE_COOKIES, true)
+
+    fun loadYtDlpChannel(): YtDlpChannel =
+        prefs.getString(KEY_YTDLP_CHANNEL, YtDlpChannel.NIGHTLY.name)
+            ?.let { runCatching { YtDlpChannel.valueOf(it) }.getOrNull() }
+            ?: YtDlpChannel.NIGHTLY
+
+    fun isWifiOnlyEnabled(): Boolean = prefs.getBoolean(KEY_WIFI_ONLY, false)
+
+    fun isAutoUpdateEngineEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_UPDATE_ENGINE, true)
+
+    fun isAutoCheckAppUpdatesEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_CHECK_APP_UPDATES, true)
+
+    fun saveAccountUserAgent(platform: SocialAccountPlatform, userAgent: String?) {
+        prefs.edit().apply {
+            if (userAgent.isNullOrBlank()) {
+                remove("${KEY_ACCOUNT_UA_PREFIX}${platform.id}")
+            } else {
+                putString("${KEY_ACCOUNT_UA_PREFIX}${platform.id}", userAgent.trim())
+            }
+        }.apply()
+    }
+
+    fun loadAccountUserAgent(platform: SocialAccountPlatform): String? =
+        prefs.getString("${KEY_ACCOUNT_UA_PREFIX}${platform.id}", null)?.takeIf { it.isNotBlank() }
 
     fun saveAccountLinked(
         platform: SocialAccountPlatform,
@@ -75,6 +117,7 @@ class SettingsRepository(context: Context) {
         prefs.edit()
             .remove("${KEY_ACCOUNT_COUNT_PREFIX}${platform.id}")
             .remove("${KEY_ACCOUNT_TIME_PREFIX}${platform.id}")
+            .remove("${KEY_ACCOUNT_UA_PREFIX}${platform.id}")
             .apply()
     }
 
@@ -229,6 +272,15 @@ class SettingsRepository(context: Context) {
                     val platform = o.optString("platform", MediaPlatform.OTHER.name)
                         .let { runCatching { MediaPlatform.valueOf(it) }.getOrNull() }
                         ?: MediaPlatform.OTHER
+                    val directUrls = buildList {
+                        val directArr = o.optJSONArray("directMediaUrls")
+                        if (directArr != null) {
+                            for (j in 0 until directArr.length()) {
+                                val u = directArr.optString(j)
+                                if (u.isNotBlank()) add(u)
+                            }
+                        }
+                    }
                     add(
                         DownloadTask(
                             id = o.getString("id"),
@@ -257,6 +309,7 @@ class SettingsRepository(context: Context) {
                             savedFileName = o.optString("savedFileName").takeIf { it.isNotBlank() },
                             savedUriString = o.optString("savedUriString").takeIf { it.isNotBlank() },
                             savedMimeType = o.optString("savedMimeType").takeIf { it.isNotBlank() },
+                            directMediaUrls = directUrls,
                             createdAt = o.optLong("createdAt", System.currentTimeMillis())
                         )
                     )
@@ -294,6 +347,9 @@ class SettingsRepository(context: Context) {
                     put("savedFileName", task.savedFileName ?: "")
                     put("savedUriString", task.savedUriString ?: "")
                     put("savedMimeType", task.savedMimeType ?: "")
+                    if (task.directMediaUrls.isNotEmpty()) {
+                        put("directMediaUrls", JSONArray(task.directMediaUrls))
+                    }
                     put("createdAt", task.createdAt)
                 }
             )
@@ -310,8 +366,14 @@ class SettingsRepository(context: Context) {
         private const val KEY_LANG = "app_language"
         private const val KEY_DARK_THEME = "dark_theme"
         private const val KEY_USE_COOKIES = "use_social_cookies"
+        private const val KEY_YTDLP_CHANNEL = "ytdlp_update_channel"
+        private const val KEY_AUTO_UPDATE_ENGINE = "auto_update_engine"
+        private const val KEY_AUTO_CHECK_APP_UPDATES = "auto_check_app_updates"
+        private const val KEY_WIFI_ONLY = "wifi_only_downloads"
+        private const val KEY_CLIPBOARD_AUTO = "clipboard_auto_detect"
         private const val KEY_ACCOUNT_COUNT_PREFIX = "linked_cookie_count_"
         private const val KEY_ACCOUNT_TIME_PREFIX = "linked_cookie_time_"
+        private const val KEY_ACCOUNT_UA_PREFIX = "linked_account_ua_"
         private const val KEY_HISTORY = "download_history"
         private const val KEY_TASKS = "download_queue_tasks"
         private const val KEY_LAST_UPDATE_CHECK_MS = "last_app_update_check_ms"

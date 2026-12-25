@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
@@ -44,11 +45,14 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PauseCircle
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Web
 import androidx.compose.material3.CircularProgressIndicator
@@ -85,12 +89,16 @@ import com.rahabi.ytdownloader.R
 import com.rahabi.ytdownloader.engine.AppUpdater
 import com.rahabi.ytdownloader.engine.YtDlpEngine
 import com.rahabi.ytdownloader.model.AppLanguage
+import com.rahabi.ytdownloader.model.AppSettings
 import com.rahabi.ytdownloader.model.LinkedAccountStatus
 import com.rahabi.ytdownloader.model.SocialAccountPlatform
+import com.rahabi.ytdownloader.model.YtDlpChannel
+import com.rahabi.ytdownloader.service.AppUpdateUiState
 import com.rahabi.ytdownloader.ui.components.CircularIconAction
 import com.rahabi.ytdownloader.ui.components.EmeraldGradientButton
 import com.rahabi.ytdownloader.ui.components.EmeraldProgressBar
 import com.rahabi.ytdownloader.ui.components.RahabiCard
+import com.rahabi.ytdownloader.ui.components.RahabiSegmentedControl
 import com.rahabi.ytdownloader.ui.theme.TabularNumberStyle
 import com.rahabi.ytdownloader.ui.theme.rahabiColors
 
@@ -105,21 +113,30 @@ private const val EMAIL_DEVELOPER = "mo2222ath@gmail.com"
 @Composable
 fun AboutScreen(
     strings: AppStrings,
-    language: AppLanguage,
+    settings: AppSettings,
     horizontalPad: Dp,
     updateState: AppUpdateUiState,
     isUpdatingEngine: Boolean,
-    useCookies: Boolean,
+    cacheSizeBytes: Long,
     linkedAccounts: List<LinkedAccountStatus>,
     onBack: () -> Unit,
     onCheckAppUpdate: () -> Unit,
+    onReopenUpdateDialog: () -> Unit,
     onUpdateEngine: () -> Unit,
+    onSelectYtDlpChannel: (YtDlpChannel) -> Unit,
+    onToggleAutoUpdateEngine: (Boolean) -> Unit,
+    onToggleAutoCheckAppUpdates: (Boolean) -> Unit,
+    onToggleWifiOnly: (Boolean) -> Unit,
+    onToggleClipboardAutoDetect: (Boolean) -> Unit,
+    onClearCache: () -> Unit,
     onToggleUseCookies: (Boolean) -> Unit,
     onConnectAccount: (SocialAccountPlatform) -> Unit,
     onDisconnectAccount: (SocialAccountPlatform) -> Unit
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.rahabiColors
+    val language = settings.language
+    val useCookies = settings.useCookies
 
     Column(
         modifier = Modifier
@@ -288,6 +305,51 @@ fun AboutScreen(
                     }
                 }
 
+                updateState.availableUpdate?.let { pendingUpdate ->
+                    val showBgStrip = updateState.isDownloading || updateState.isPaused || updateState.downloadedApkFile != null
+                    if (showBgStrip) {
+                        val pct = (updateState.downloadProgress * 100f).toInt().coerceIn(0, 100)
+                        val bannerTitle = when {
+                            updateState.downloadedApkFile != null -> "${strings.updateReadyBgBanner} (v${pendingUpdate.versionName})"
+                            updateState.isDownloading -> "${strings.updateDownloadingBgBanner} · $pct%"
+                            else -> "${strings.updatePausedBgBanner} ($pct%)"
+                        }
+                        Surface(
+                            onClick = onReopenUpdateDialog,
+                            shape = RoundedCornerShape(12.dp),
+                            color = colors.emeraldTint,
+                            border = BorderStroke(1.dp, colors.emeraldBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (updateState.downloadedApkFile != null) Icons.Default.InstallMobile else Icons.Default.SystemUpdateAlt,
+                                        contentDescription = null,
+                                        tint = colors.emerald,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = bannerTitle,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = colors.emerald,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (updateState.isDownloading || updateState.isPaused) {
+                                    EmeraldProgressBar(progress = updateState.downloadProgress, height = 5.dp)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 updateState.statusMessage?.let { msg ->
                     Text(
                         text = msg,
@@ -301,6 +363,130 @@ fun AboutScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.destructive
                     )
+                }
+            }
+
+            // Card 2: App Settings & Controls
+            RahabiCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = null,
+                        tint = colors.emerald,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = strings.settingsSectionTitle,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = colors.textPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = strings.ytDlpChannelLabel,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.textPrimary
+                    )
+                    Text(
+                        text = strings.ytDlpChannelHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textMuted
+                    )
+                    RahabiSegmentedControl(
+                        options = listOf(strings.channelNightly, strings.channelStable),
+                        selectedIndex = if (settings.ytDlpChannel == YtDlpChannel.NIGHTLY) 0 else 1,
+                        onSelect = { idx ->
+                            onSelectYtDlpChannel(
+                                if (idx == 0) YtDlpChannel.NIGHTLY else YtDlpChannel.STABLE
+                            )
+                        }
+                    )
+                }
+
+                HorizontalDivider(color = colors.cardBorder)
+
+                SettingsSwitchRow(
+                    title = strings.autoUpdateEngineLabel,
+                    subtitle = strings.autoUpdateEngineHint,
+                    checked = settings.autoUpdateEngine,
+                    onCheckedChange = onToggleAutoUpdateEngine
+                )
+
+                HorizontalDivider(color = colors.cardBorder)
+
+                SettingsSwitchRow(
+                    title = strings.autoCheckAppUpdateLabel,
+                    subtitle = strings.autoCheckAppUpdateHint,
+                    checked = settings.autoCheckAppUpdates,
+                    onCheckedChange = onToggleAutoCheckAppUpdates
+                )
+
+                HorizontalDivider(color = colors.cardBorder)
+
+                SettingsSwitchRow(
+                    title = strings.wifiOnlyLabel,
+                    subtitle = strings.wifiOnlyHint,
+                    checked = settings.wifiOnlyDownloads,
+                    onCheckedChange = onToggleWifiOnly
+                )
+
+                HorizontalDivider(color = colors.cardBorder)
+
+                SettingsSwitchRow(
+                    title = strings.clipboardAutoDetectLabel,
+                    subtitle = strings.clipboardAutoDetectHint,
+                    checked = settings.clipboardAutoDetect,
+                    onCheckedChange = onToggleClipboardAutoDetect
+                )
+
+                HorizontalDivider(color = colors.cardBorder)
+
+                val formattedCache = YtDlpEngine.formatBytes(cacheSizeBytes).ifEmpty { "0 KB" }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = strings.clearCacheLabel,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textPrimary
+                        )
+                        Text(
+                            text = "${strings.clearCacheHint} · $formattedCache",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textMuted
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onClearCache,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, colors.cardBorder),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.heightIn(min = 36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CleaningServices,
+                            contentDescription = null,
+                            tint = colors.emerald,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = strings.clearCacheAction,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textPrimary
+                        )
+                    }
                 }
             }
 
@@ -724,10 +910,57 @@ private fun AboutLinkRow(
 }
 
 @Composable
+private fun SettingsSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val colors = MaterialTheme.rahabiColors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textMuted
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = colors.onEmerald,
+                checkedTrackColor = colors.emerald,
+                uncheckedThumbColor = colors.textMuted,
+                uncheckedTrackColor = colors.elevatedSurface,
+                uncheckedBorderColor = colors.cardBorder
+            )
+        )
+    }
+}
+
+@Composable
 fun AppUpdateDialog(
     strings: AppStrings,
     updateState: AppUpdateUiState,
     onStartDownload: () -> Unit,
+    onPauseDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onMinimize: () -> Unit,
     onRefreshPermission: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -746,7 +979,8 @@ fun AppUpdateDialog(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    Dialog(onDismissRequest = { if (!updateState.isDownloading) onDismiss() }) {
+    val keepAlive = updateState.isDownloading || updateState.isPaused || updateState.downloadedApkFile != null
+    Dialog(onDismissRequest = { if (keepAlive) onMinimize() else onDismiss() }) {
         RahabiCard(borderColor = colors.emeraldBorder) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -815,7 +1049,7 @@ fun AppUpdateDialog(
                 }
             }
 
-            if (updateState.isDownloading) {
+            if (updateState.isDownloading || updateState.isPaused) {
                 val pct = (updateState.downloadProgress * 100f).toInt().coerceIn(0, 100)
                 val dlStr = YtDlpEngine.formatBytes(updateState.downloadedBytes).ifEmpty { "0 KB" }
                 val totStr = YtDlpEngine.formatBytes(updateState.totalBytes)
@@ -824,7 +1058,12 @@ fun AppUpdateDialog(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(strings.downloadingUpdate, style = MaterialTheme.typography.bodySmall, color = colors.textPrimary)
+                        Text(
+                            text = if (updateState.isPaused) strings.updatePausedLabel else strings.downloadingUpdate,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
                         Text(
                             text = if (totStr.isNotEmpty()) "$pct% · $dlStr / $totStr" else "$pct%",
                             style = TabularNumberStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
@@ -869,12 +1108,63 @@ fun AppUpdateDialog(
                         }
                     )
                 }
-                TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
+                TextButton(onClick = onMinimize, modifier = Modifier.align(Alignment.End)) {
                     Text(strings.later, color = colors.textMuted)
                 }
             } else if (updateState.isDownloading) {
-                TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
-                    Text(strings.cancelUpdate, color = colors.destructive)
+                EmeraldGradientButton(
+                    text = strings.continueInBackground,
+                    icon = Icons.Default.SystemUpdateAlt,
+                    minHeight = 44.dp,
+                    onClick = onMinimize
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = onPauseDownload,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, colors.cardBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 42.dp)
+                    ) {
+                        Icon(Icons.Default.Pause, null, tint = colors.textPrimary, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(strings.pauseUpdate, color = colors.textPrimary, style = MaterialTheme.typography.labelLarge)
+                    }
+                    TextButton(
+                        onClick = onCancelDownload,
+                        modifier = Modifier.heightIn(min = 42.dp)
+                    ) {
+                        Text(strings.cancelUpdate, color = colors.destructive)
+                    }
+                }
+            } else if (updateState.isPaused) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = onCancelDownload,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, colors.cardBorder),
+                        modifier = Modifier
+                            .weight(0.36f)
+                            .heightIn(min = 46.dp)
+                    ) {
+                        Text(strings.cancelUpdate, color = colors.destructive, style = MaterialTheme.typography.labelLarge)
+                    }
+                    EmeraldGradientButton(
+                        text = strings.resumeUpdate,
+                        icon = Icons.Default.PlayArrow,
+                        minHeight = 46.dp,
+                        onClick = onStartDownload,
+                        modifier = Modifier.weight(0.64f)
+                    )
                 }
             } else {
                 Row(

@@ -64,7 +64,7 @@ fun SocialLoginScreen(
     platform: SocialAccountPlatform,
     strings: AppStrings,
     horizontalPad: Dp,
-    onSaveSession: () -> Boolean,
+    onSaveSession: (userAgent: String?) -> Boolean,
     onBack: () -> Unit
 ) {
     val colors = MaterialTheme.rahabiColors
@@ -314,7 +314,7 @@ fun SocialLoginScreen(
                     icon = if (hasDetectedSession) Icons.Default.CheckCircle else Icons.Default.Lock,
                     minHeight = 48.dp,
                     onClick = {
-                        val saved = onSaveSession()
+                        val saved = onSaveSession(webViewRef?.settings?.userAgentString)
                         if (saved) {
                             onBack()
                         } else {

@@ -61,4 +61,13 @@ class AppUpdaterTest {
         assertEquals(72000000L, info?.apkSizeBytes)
         assertTrue(info?.releaseNotes?.contains("Auto Updater") == true)
     }
+
+    @Test
+    fun parseContentRangeTotal_extractsTotalBytesForResumableDownloads() {
+        assertEquals(67054228L, AppUpdater.parseContentRangeTotal("bytes 1048576-67054227/67054228"))
+        assertEquals(123456L, AppUpdater.parseContentRangeTotal("BYTES 0-100/123456"))
+        assertEquals(null, AppUpdater.parseContentRangeTotal("bytes 0-100/*"))
+        assertEquals(null, AppUpdater.parseContentRangeTotal(null))
+        assertEquals(null, AppUpdater.parseContentRangeTotal("invalid"))
+    }
 }
