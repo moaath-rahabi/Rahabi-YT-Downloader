@@ -868,7 +868,7 @@ class DownloadService : Service() {
         return NotificationCompat.Builder(this, RahabiYtApp.CHANNEL_DOWNLOADS)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(getString(R.string.app_name))
-            .setContentText("Updating yt-dlp engine in background...")
+            .setContentText("Updating download engine in background...")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openIntent)

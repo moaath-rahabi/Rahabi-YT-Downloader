@@ -30,6 +30,8 @@ object InstagramPhotoExtractor {
     private const val IG_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
     private const val APP_ID_IOS = "124024574287414"
     private const val APP_ID_WEB = "936619743392459"
+    private const val DEFAULT_DESKTOP_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     private const val DEFAULT_MOBILE_UA =
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
@@ -258,23 +260,29 @@ object InstagramPhotoExtractor {
         )
 
         if (cookieHeader.isNotBlank()) {
+            val uaCandidates = listOfNotNull(
+                DEFAULT_DESKTOP_UA,
+                userAgent.takeIf { it != DEFAULT_DESKTOP_UA }
+            )
             for ((endpoint, appId) in apiAttempts) {
-                val body = httpGetText(
-                    urlStr = endpoint,
-                    userAgent = userAgent,
-                    extraHeaders = buildMap {
-                        put("X-IG-App-ID", appId)
-                        put("X-ASBD-ID", "359341")
-                        put("X-IG-WWW-Claim", "0")
-                        put("Accept", "*/*")
-                        put("Origin", "https://www.instagram.com")
-                        put("Referer", "https://www.instagram.com/")
-                        put("Cookie", cookieHeader)
-                        if (csrfToken.isNotBlank()) put("X-CSRFToken", csrfToken)
+                for (ua in uaCandidates) {
+                    // Match yt-dlp's exact _api_headers (no Referer / no X-CSRFToken, no login redirect)
+                    val body = httpGetText(
+                        urlStr = endpoint,
+                        userAgent = ua,
+                        followRedirects = false,
+                        extraHeaders = mapOf(
+                            "X-IG-App-ID" to appId,
+                            "X-ASBD-ID" to "359341",
+                            "X-IG-WWW-Claim" to "0",
+                            "Accept" to "*/*",
+                            "Origin" to "https://www.instagram.com",
+                            "Cookie" to cookieHeader
+                        )
+                    )
+                    if (body != null) {
+                        parseMediaInfoJson(body, rawUrl)?.let { return it }
                     }
-                )
-                if (body != null) {
-                    parseMediaInfoJson(body, rawUrl)?.let { return it }
                 }
             }
         }
@@ -283,6 +291,7 @@ object InstagramPhotoExtractor {
         val html = httpGetText(
             urlStr = "https://www.instagram.com/p/$shortcode/",
             userAgent = userAgent,
+            followRedirects = true,
             extraHeaders = buildMap {
                 put("Accept", "text/html,application/xhtml+xml")
                 if (cookieHeader.isNotBlank()) put("Cookie", cookieHeader)
@@ -297,10 +306,11 @@ object InstagramPhotoExtractor {
     private fun httpGetText(
         urlStr: String,
         userAgent: String,
+        followRedirects: Boolean = true,
         extraHeaders: Map<String, String>
     ): String? = runCatching {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            instanceFollowRedirects = true
+            instanceFollowRedirects = followRedirects
             connectTimeout = 10000
             readTimeout = 12000
             requestMethod = "GET"

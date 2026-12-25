@@ -389,4 +389,79 @@ class YtDlpEngineTest {
         assertTrue(YtDlpEngine.isNoVideoPostError("ERROR: [Instagram] DhVq1j6IrIg: There is no video in this post"))
         assertFalse(YtDlpEngine.isNoVideoPostError("ERROR: [Instagram] Login required"))
     }
+
+    @Test
+    fun parseVideoMetadataJson_extractsInstagramSinglePhotoAndCarouselFromIgnoreNoFormatsJson() {
+        val singlePhotoYtDlpJson = """
+            {
+              "id": "DhVq1j6IrIg",
+              "title": "Video by photographer",
+              "description": "Cairo skyline at sunset\n#egypt",
+              "channel": "photographer",
+              "formats": [],
+              "thumbnails": [
+                {"url": "https://scontent.cdninstagram.com/v/small.jpg", "width": 640, "height": 640},
+                {"url": "https://scontent.cdninstagram.com/v/full.jpg", "width": 1440, "height": 1800}
+              ]
+            }
+        """.trimIndent()
+
+        val preview = YtDlpEngine.parseVideoMetadataJson(
+            singlePhotoYtDlpJson,
+            "https://www.instagram.com/p/DhVq1j6IrIg/"
+        )
+        assertTrue(preview.isPhotoPost)
+        assertEquals("Cairo skyline at sunset", preview.title)
+        assertEquals(listOf("https://scontent.cdninstagram.com/v/full.jpg"), preview.photoUrls)
+        assertEquals("Photo · HD", preview.options.first().label)
+
+        val carouselYtDlpJson = """
+            {
+              "_type": "playlist",
+              "title": "Post by gallery_creator",
+              "channel": "gallery_creator",
+              "entries": [
+                {
+                  "id": "slide1",
+                  "formats": [],
+                  "thumbnails": [
+                    {"url": "https://scontent.cdninstagram.com/v/s1_low.jpg", "width": 480, "height": 480},
+                    {"url": "https://scontent.cdninstagram.com/v/s1_hd.jpg", "width": 1080, "height": 1350}
+                  ]
+                },
+                {
+                  "id": "slide2",
+                  "formats": [
+                    {"url": "https://scontent.cdninstagram.com/v/s2.mp4", "ext": "mp4", "vcodec": "h264", "width": 1080, "height": 1920}
+                  ],
+                  "thumbnails": [
+                    {"url": "https://scontent.cdninstagram.com/v/s2_thumb.jpg", "width": 1080, "height": 1920}
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val carouselPreview = YtDlpEngine.parseVideoMetadataJson(
+            carouselYtDlpJson,
+            "https://www.instagram.com/p/CarouselTest/"
+        )
+        assertTrue(carouselPreview.isPhotoPost)
+        assertEquals(
+            listOf(
+                "https://scontent.cdninstagram.com/v/s1_hd.jpg",
+                "https://scontent.cdninstagram.com/v/s2.mp4"
+            ),
+            carouselPreview.photoUrls
+        )
+        assertEquals("1 Photos + 1 Clips", carouselPreview.options.first().label)
+    }
+
+    @Test
+    fun buildMetadataRequestArgs_addsIgnoreNoFormatsFlagOnlyWhenRequested() {
+        val withFlag = YtDlpEngine.buildMetadataRequestArgs(isYouTube = false, ignoreNoFormatsError = true)
+        assertTrue(withFlag.any { it.first == "--ignore-no-formats-error" })
+        val withoutFlag = YtDlpEngine.buildMetadataRequestArgs(isYouTube = false)
+        assertFalse(withoutFlag.any { it.first == "--ignore-no-formats-error" })
+    }
 }

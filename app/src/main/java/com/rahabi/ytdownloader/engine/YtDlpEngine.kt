@@ -200,16 +200,165 @@ object YtDlpEngine {
         return size to speed
     }
 
+    private fun pickBestThumbnailUrlFromJson(obj: JSONObject): String? {
+        val thumbs = obj.optJSONArray("thumbnails")
+        if (thumbs != null && thumbs.length() > 0) {
+            var bestUrl: String? = null
+            var bestArea = -1L
+            for (i in 0 until thumbs.length()) {
+                val t = thumbs.optJSONObject(i) ?: continue
+                val u = t.optString("url").trim()
+                if (!u.startsWith("http", ignoreCase = true)) continue
+                if (u.contains("static.cdninstagram.com") || u.contains("rsrc.php")) continue
+                val w = t.optLong("width", 0L).coerceAtLeast(0L)
+                val h = t.optLong("height", 0L).coerceAtLeast(0L)
+                val area = if (w > 0L && h > 0L) w * h else 0L
+                // On equal/unknown dimensions prefer later entries (yt-dlp orders thumbnails ascending)
+                if (bestUrl == null || area >= bestArea) {
+                    bestArea = area
+                    bestUrl = u
+                }
+            }
+            if (bestUrl != null) return bestUrl
+        }
+        return obj.optString("thumbnail").trim()
+            .takeIf { it.startsWith("http", ignoreCase = true) && !it.contains("static.cdninstagram.com") && !it.contains("rsrc.php") }
+    }
+
+    private fun pickBestDirectVideoUrlFromJson(obj: JSONObject): String? {
+        val formats = obj.optJSONArray("formats")
+        if (formats != null && formats.length() > 0) {
+            var bestUrl: String? = null
+            var bestScore = -1L
+            for (i in 0 until formats.length()) {
+                val f = formats.optJSONObject(i) ?: continue
+                val u = f.optString("url").trim()
+                if (!u.startsWith("http", ignoreCase = true)) continue
+                val proto = f.optString("protocol").lowercase(Locale.US)
+                if (proto.contains("m3u8") || proto.contains("dash")) continue
+                val vcodec = f.optString("vcodec").lowercase(Locale.US)
+                if (vcodec == "none") continue
+                val w = f.optLong("width", 0L).coerceAtLeast(0L)
+                val h = f.optLong("height", 0L).coerceAtLeast(0L)
+                val isMp4Bonus = if (f.optString("ext").equals("mp4", ignoreCase = true)) 1_000_000_000L else 0L
+                val score = isMp4Bonus + (if (w > 0L && h > 0L) w * h else h * 1000L)
+                if (bestUrl == null || score >= bestScore) {
+                    bestScore = score
+                    bestUrl = u
+                }
+            }
+            if (bestUrl != null) return bestUrl
+        }
+        return obj.optString("url").trim()
+            .takeIf { it.startsWith("http", ignoreCase = true) && it.contains(".mp4", ignoreCase = true) }
+    }
+
     fun parseVideoMetadataJson(jsonStr: String, sourceUrl: String): VideoPreview {
         val root = JSONObject(jsonStr)
-        val title = root.optString("title").ifBlank { "Untitled Video" }
+        val platform = detectPlatform(sourceUrl)
+        val rawTitle = root.optString("title").trim()
+        val descriptionFirstLine = root.optString("description")
+            .lineSequence()
+            .firstOrNull { it.isNotBlank() }
+            ?.trim()
+            ?.take(90)
+            .orEmpty()
+        val title = when {
+            rawTitle.isNotBlank() && !rawTitle.startsWith("Video by ", ignoreCase = true) -> rawTitle
+            descriptionFirstLine.isNotBlank() -> descriptionFirstLine
+            rawTitle.isNotBlank() -> rawTitle
+            else -> "Untitled Video"
+        }
         val uploader = root.optString("uploader")
             .ifBlank { root.optString("channel") }
             .ifBlank { root.optString("playlist_uploader") }
         val duration = root.optLong("duration", 0L)
-        val thumbnail = root.optString("thumbnail").takeIf { it.isNotBlank() }
+        val thumbnail = pickBestThumbnailUrlFromJson(root)
+            ?: root.optString("thumbnail").takeIf { it.isNotBlank() }
+
+        // Handle multi-slide Instagram carousels returned as _type=playlist via -J --ignore-no-formats-error
+        val entriesJson = root.optJSONArray("entries")
+        if (root.optString("_type").equals("playlist", ignoreCase = true) &&
+            entriesJson != null && entriesJson.length() > 0 &&
+            platform == MediaPlatform.INSTAGRAM
+        ) {
+            val slideUrls = mutableListOf<String>()
+            var photoCount = 0
+            var videoCount = 0
+            var firstThumb = thumbnail
+            for (i in 0 until entriesJson.length()) {
+                val entry = entriesJson.optJSONObject(i) ?: continue
+                val vidUrl = pickBestDirectVideoUrlFromJson(entry)
+                val imgUrl = pickBestThumbnailUrlFromJson(entry)
+                if (firstThumb == null && imgUrl != null) firstThumb = imgUrl
+                if (vidUrl != null) {
+                    slideUrls += vidUrl
+                    videoCount++
+                } else if (imgUrl != null) {
+                    slideUrls += imgUrl
+                    photoCount++
+                }
+            }
+            val uniqueSlides = slideUrls.distinct()
+            if (uniqueSlides.isNotEmpty()) {
+                val label = when {
+                    videoCount == 0 && uniqueSlides.size > 1 -> "${uniqueSlides.size} Photos · HD"
+                    videoCount == 0 -> "Photo · HD"
+                    photoCount == 0 && uniqueSlides.size > 1 -> "${uniqueSlides.size} Clips · HD"
+                    photoCount == 0 -> "Video · HD"
+                    else -> "$photoCount Photos + $videoCount Clips"
+                }
+                return VideoPreview(
+                    url = sourceUrl,
+                    title = title,
+                    uploader = uploader,
+                    durationSeconds = 0L,
+                    thumbnailUrl = firstThumb ?: uniqueSlides.firstOrNull(),
+                    options = listOf(
+                        QualityOption(
+                            id = "ig_carousel",
+                            label = label,
+                            height = null,
+                            ext = if (videoCount == 0) "jpg" else "mp4",
+                            formatSelector = "",
+                            estimatedBytes = null,
+                            isAudioOnly = false
+                        )
+                    ),
+                    platform = platform,
+                    photoUrls = uniqueSlides
+                )
+            }
+        }
 
         val formats = root.optJSONArray("formats")
+
+        // Photo-only Instagram post returned by yt-dlp with --ignore-no-formats-error (empty formats, valid thumbnails)
+        if ((formats == null || formats.length() == 0) && platform == MediaPlatform.INSTAGRAM) {
+            val bestPhoto = pickBestThumbnailUrlFromJson(root)
+            if (bestPhoto != null) {
+                return VideoPreview(
+                    url = sourceUrl,
+                    title = title,
+                    uploader = uploader,
+                    durationSeconds = 0L,
+                    thumbnailUrl = bestPhoto,
+                    options = listOf(
+                        QualityOption(
+                            id = "ig_photos",
+                            label = "Photo · HD",
+                            height = null,
+                            ext = "jpg",
+                            formatSelector = "",
+                            estimatedBytes = null,
+                            isAudioOnly = false
+                        )
+                    ),
+                    platform = platform,
+                    photoUrls = listOf(bestPhoto)
+                )
+            }
+        }
         var bestAudioBytes: Long? = null
         var bestAudioAbr = 0.0
 
@@ -348,7 +497,8 @@ object YtDlpEngine {
         isYouTube: Boolean,
         cookiesFilePath: String? = null,
         extractorArgs: String? = null,
-        userAgent: String? = null
+        userAgent: String? = null,
+        ignoreNoFormatsError: Boolean = false
     ): List<Pair<String, String?>> {
         val args = mutableListOf<Pair<String, String?>>(
             "--dump-single-json" to null,
@@ -358,6 +508,9 @@ object YtDlpEngine {
             "--no-write-subs" to null,
             "--socket-timeout" to "15"
         )
+        if (ignoreNoFormatsError) {
+            args += "--ignore-no-formats-error" to null
+        }
         val effectiveExtractorArgs = extractorArgs
             ?: if (isYouTube) "youtube:player_client=android_vr,android,web" else null
         if (!effectiveExtractorArgs.isNullOrBlank()) {
@@ -443,7 +596,8 @@ object YtDlpEngine {
         isYouTube: Boolean,
         cookiesFilePath: String? = null,
         extractorArgs: String? = null,
-        userAgent: String? = null
+        userAgent: String? = null,
+        ignoreNoFormatsError: Boolean = false
     ): VideoPreview {
         val processId = "meta_${UUID.randomUUID()}"
         val request = YoutubeDLRequest(rawUrl).apply {
@@ -451,7 +605,8 @@ object YtDlpEngine {
                 isYouTube = isYouTube,
                 cookiesFilePath = cookiesFilePath,
                 extractorArgs = extractorArgs,
-                userAgent = userAgent
+                userAgent = userAgent,
+                ignoreNoFormatsError = ignoreNoFormatsError
             ).forEach { (flag, value) ->
                 if (value == null) addOption(flag) else addOption(flag, value)
             }
@@ -501,28 +656,40 @@ object YtDlpEngine {
             throw (lastErr ?: IllegalStateException("Failed to fetch YouTube video details"))
         }
 
-        if (platform == MediaPlatform.INSTAGRAM && cookiesFilePath != null) {
-            // Try iOS mobile API first (i.instagram.com) so Android doesn't need curl_cffi impersonation.
-            try {
-                return executeMetadataRequest(
-                    rawUrl = rawUrl,
-                    isYouTube = false,
-                    cookiesFilePath = cookiesFilePath,
-                    extractorArgs = "instagram:app_id=ios",
-                    userAgent = userAgent
-                )
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (iosErr: Throwable) {
-                if (isNoVideoPostError(iosErr.message)) throw iosErr
-                return executeMetadataRequest(
-                    rawUrl = rawUrl,
-                    isYouTube = false,
-                    cookiesFilePath = cookiesFilePath,
-                    extractorArgs = null,
-                    userAgent = userAgent
-                )
+        if (platform == MediaPlatform.INSTAGRAM) {
+            if (cookiesFilePath != null) {
+                // Pass --ignore-no-formats-error so yt-dlp also returns full-res photo & carousel metadata.
+                try {
+                    return executeMetadataRequest(
+                        rawUrl = rawUrl,
+                        isYouTube = false,
+                        cookiesFilePath = cookiesFilePath,
+                        extractorArgs = "instagram:app_id=ios",
+                        userAgent = userAgent,
+                        ignoreNoFormatsError = true
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (iosErr: Throwable) {
+                    if (isNoVideoPostError(iosErr.message)) throw iosErr
+                    return executeMetadataRequest(
+                        rawUrl = rawUrl,
+                        isYouTube = false,
+                        cookiesFilePath = cookiesFilePath,
+                        extractorArgs = null,
+                        userAgent = userAgent,
+                        ignoreNoFormatsError = true
+                    )
+                }
             }
+            return executeMetadataRequest(
+                rawUrl = rawUrl,
+                isYouTube = false,
+                cookiesFilePath = null,
+                extractorArgs = null,
+                userAgent = null,
+                ignoreNoFormatsError = true
+            )
         }
 
         return executeMetadataRequest(
@@ -1034,22 +1201,31 @@ object YtDlpEngine {
                 if (savedList.isNotEmpty()) {
                     throw err
                 }
+                if (platform == MediaPlatform.INSTAGRAM && isNoVideoPostError(err.message)) {
+                    firstErr = err
+                    break
+                }
             }
         }
 
         if (!executeSucceeded) {
             // Instagram photo/carousel fallback if user enqueued directly without previewing first
             if (platform == MediaPlatform.INSTAGRAM && savedList.isEmpty()) {
-                val igPost = runCatching {
-                    InstagramPhotoExtractor.fetchInstagramPost(context, task.url)
+                val metaPreview = runCatching {
+                    fetchVideoMetadata(context, task.url)
                 }.getOrNull()
-                val fallbackUrls = igPost?.let {
-                    if (it.photoUrls.isNotEmpty()) it.photoUrls else it.videoUrls
-                }.orEmpty()
+                val fallbackUrls = when {
+                    metaPreview != null && metaPreview.photoUrls.isNotEmpty() -> metaPreview.photoUrls
+                    else -> runCatching {
+                        val igPost = InstagramPhotoExtractor.fetchInstagramPost(context, task.url)
+                        igPost?.let { if (it.photoUrls.isNotEmpty()) it.photoUrls else it.videoUrls }
+                    }.getOrNull().orEmpty()
+                }
                 if (fallbackUrls.isNotEmpty()) {
+                    val resolvedTitle = metaPreview?.title?.takeIf { it.isNotBlank() } ?: task.title
                     val saved = downloadDirectMediaTask(
                         context = context,
-                        task = task.copy(directMediaUrls = fallbackUrls),
+                        task = task.copy(title = resolvedTitle, directMediaUrls = fallbackUrls),
                         stagingDir = stagingDir,
                         onFileSaved = onFileSaved,
                         onProgress = onProgress
