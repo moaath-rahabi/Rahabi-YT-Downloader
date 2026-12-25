@@ -37,24 +37,26 @@ Native Android application built with **Kotlin + Jetpack Compose** and powered l
 
 - **Official Download Page (EN / عربي + QR Code + SHA-256):** [moaath-rahabi.github.io/rahabi-downloader.html](https://moaath-rahabi.github.io/rahabi-downloader.html)
 - **GitHub Releases (`arm64-v8a` Signed Release APK):** [Latest Release](https://github.com/moaath-rahabi/Rahabi-YT-Downloader/releases/latest)
-- **Built-in Auto-Updater:** Install once from the official release, then update seamlessly from inside the app (**About → Check for App Update**).
+- **Built-in Auto-Updater (Background & Resumable):** Install once from the official release, then update seamlessly from inside the app (**Settings ⚙️ → Check App Update**) with Foreground Service + WakeLock + HTTP `Range` resume even when the screen is locked.
 - **Obtainium Support:** Click **Get it on Obtainium** above (or paste `https://github.com/moaath-rahabi/Rahabi-YT-Downloader` into [Obtainium](https://obtainium.imranr.dev/)) for store-like automatic updates directly from GitHub Releases.
 
 ## Supported Platforms
 
-YouTube · Facebook · Instagram · TikTok · X (Twitter) · Reddit · Vimeo · SoundCloud (and 1,000+ extractors supported by `yt-dlp`).
+YouTube · Facebook · Instagram (Reels, Videos, Photos & Carousels) · TikTok · X (Twitter) · Dailymotion · Reddit · Vimeo · SoundCloud (and 1,000+ extractors supported by the download engine).
 
-## Key Features (`v1.6.0`)
+## Key Features (`v1.7.1`)
 
+- **Instagram Videos, Stories, Photos & Carousels:** Uses Instagram's mobile API with local cookies plus `--ignore-no-formats-error` extraction so single photos and multi-slide carousels download directly to `Pictures/RahabiDownloader` and appear under the **Photos** filter in the Library.
+- **Background & Screen-Lock Resumable Updates:** Both in-app APK upgrades and Download Engine updates run inside a Foreground Service with `WakeLock` + `WifiLock` and HTTP `Range` resume (**Continue in Background / Pause / Resume / Cancel** + tap-to-install notification).
+- **App Settings & Controls (`⚙️`):** Switch Download Engine channel (**Fast** / **Stable**), toggle automatic app & engine updates, enforce **Wi-Fi Only Downloads**, toggle **Clipboard Auto-Detect**, and clear temporary cache in one tap.
 - **WhatsApp & WhatsApp Business Status Saver:** Read-only access to `.Statuses` via Android's official Storage Access Framework (`ACTION_OPEN_DOCUMENT_TREE`), with Photo/Video filters, real video frame thumbnails, one-tap Save / Save All & Share, and automatic saving into `Pictures/RahabiStatus`, `Movies/RahabiStatus`, and the in-app Library.
 - **Obsidian & Emerald Tech UI:** Responsive Jetpack Compose design with 4-tab floating glass navigation (`Download`, `Status`, `Queue`, `Library`), Dark & Light themes, and instant **Arabic (RTL) / English (LTR)** switching.
 - **Instant Preview & Resolution Size Picker:** Inspect video thumbnail, title, channel, duration, and estimated file sizes (`4K / 2160p`, `1080p`, `720p`, `480p`, or `MP3` at `320 / 192 / 128 kbps`) before downloading.
 - **Playlists with Progressive Saving:** Pick specific videos from a playlist, track per-video progress, and open completed files immediately without waiting for the entire playlist.
 - **Pause, Resume & Retry Queue:** Persistent download queue with `--continue` (`.part`) resume support plus live speed, downloaded size, and ETA in both the Queue tab and foreground notification.
-- **Optional On-Device Account Linking (Stories & Private Clips):** Sign in locally inside an isolated `WebView` for Instagram, Facebook, X, or TikTok. Passwords are never read or stored; only session cookies are kept inside the app's private sandbox with automatic `yt-dlp` updates.
-- **Share Sheet Integration:** Share any link from YouTube, Instagram, Facebook, TikTok, or X directly to **Rahabi Downloader**.
-- **Clean Public Storage:** Saves completed media directly to `Downloads/RahabiDownloader` via Android `MediaStore`, with searchable in-app Library playback.
-- **In-App & Engine Auto-Updates:** Checks GitHub Releases for app updates and keeps the bundled `yt-dlp` engine up to date automatically.
+- **Optional On-Device Account Linking (Stories & Private Clips):** Sign in locally inside an isolated `WebView` for Instagram, Facebook, X, or TikTok. Passwords are never read or stored; only session cookies and sanitized browser headers are kept inside the app's private sandbox.
+- **Share Sheet Integration & Compact Signed APK:** Share any link directly to **Rahabi Downloader**, optimized with R8 code & resource shrinking (`53.74 MB` `arm64-v8a` APK).
+- **Clean Public Storage:** Saves videos & audio to `Downloads/RahabiDownloader` and photos to `Pictures/RahabiDownloader` via Android `MediaStore`, with searchable in-app Library playback (`All · Videos · Audio · Photos`).
 
 ## Security, Privacy & Verification
 
@@ -109,8 +111,9 @@ APK outputs:
 - [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) (Unlicense)
 - [`FFmpeg`](https://ffmpeg.org/) (GPL/LGPL)
 
-## License
+## License & Attribution
 
-This project is licensed under the **GNU General Public License v3.0** — see [LICENSE](LICENSE) for full details.
+Copyright © 2026 **Moaath Rahabi**.  
+This project is licensed under the **GNU General Public License v3.0** — see [LICENSE](LICENSE) and [NOTICE](NOTICE) for full details.
 
-> **Branding Notice:** The source code is free software under GPL-3.0, while the **Rahabi Downloader** name and custom brand artwork remain the property of Moaath Rahabi. Unofficial forks should use a distinct name and icon.
+> **Branding & Trademark Notice (GPL-3.0 Section 7):** The source code is free software under GPL-3.0, while the **Rahabi Downloader** name, custom brand artwork (`brand_logo` / launcher icons), and official package ID (`com.rahabi.ytdownloader`) remain reserved to Moaath Rahabi. Unofficial forks must retain copyright attribution and use a distinct name, package ID, and icon.

@@ -1,0 +1,45 @@
+Rahabi Downloader
+Copyright (c) 2026 Moaath Rahabi <https://moaath-rahabi.github.io/>
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+See the LICENSE file in this repository for the full text of the GNU
+General Public License v3.0.
+
+----------------------------------------------------------------------
+Attribution, Trademark & Branding Notice (GPL-3.0 Section 7)
+----------------------------------------------------------------------
+
+1. Copyright & Attribution:
+   Redistributions of source code or modified versions must preserve
+   the original copyright notice ("Copyright (c) 2026 Moaath Rahabi")
+   and license notices as required by GNU GPL-3.0 Sections 4 and 5.
+
+2. Reserved Trademarks & Brand Assets (GPL-3.0 Section 7(e)):
+   The GNU GPL-3.0 license grants rights to the source code only; it
+   does NOT grant permission to use the trade names, trademarks,
+   service marks, or brand artwork of the original author.
+   Specifically, the following remain reserved to Moaath Rahabi:
+     - The application name "Rahabi Downloader" / "Rahabi YT Downloader"
+     - Custom logo and launcher artwork (brand_logo / ic_launcher)
+     - The official Android Application ID: com.rahabi.ytdownloader
+
+   Any unofficial fork or redistributed build must use a distinct
+   application name, distinct applicationId, and distinct icon, and
+   must clearly indicate that it has been modified from the original
+   work so users are never misled about the official signed releases
+   published at:
+     https://github.com/moaath-rahabi/Rahabi-YT-Downloader
+     https://moaath-rahabi.github.io/rahabi-downloader.html
+
+----------------------------------------------------------------------
+Third-Party Open-Source Components
+----------------------------------------------------------------------
+
+- youtubedl-android (https://github.com/junkfood02/youtubedl-android) — GNU GPL-3.0
+- yt-dlp (https://github.com/yt-dlp/yt-dlp) — The Unlicense
+- FFmpeg (https://ffmpeg.org/) — GNU GPL / LGPL
+- Coil & Jetpack Compose / AndroidX — Apache License 2.0
