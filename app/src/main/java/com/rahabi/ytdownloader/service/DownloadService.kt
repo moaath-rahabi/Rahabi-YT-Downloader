@@ -423,7 +423,12 @@ class DownloadService : Service() {
             }
             DownloadStateHolder.appendLog("Completed: $savedSummary")
             persistQueue()
-            notifyResult(notificationManager, "Download complete", if (savedItems.size > 1) "${savedItems.size} items saved" else lastSaved.fileName)
+            notifyResult(
+                manager = notificationManager,
+                title = "Download complete",
+                text = if (savedItems.size > 1) "${savedItems.size} items saved" else lastSaved.fileName,
+                savedItem = lastSaved
+            )
         } catch (_: CancellationException) {
             if (pauseRequestedTaskId == task.id) {
                 val partialCount = savedCount.get()
@@ -743,7 +748,8 @@ class DownloadService : Service() {
             thumbnailUrl = task.thumbnailUrl,
             qualityLabel = task.qualityLabel,
             fileSizeBytes = item.fileSizeBytes,
-            durationSeconds = task.durationSeconds
+            durationSeconds = task.durationSeconds,
+            sourceUrl = task.url
         )
         repo.prependHistory(entry)
         DownloadStateHolder.tryEmitHistory(entry)
@@ -900,21 +906,56 @@ class DownloadService : Service() {
         manager?.notify(NOTIF_UPDATE_READY_ID, notif)
     }
 
-    private fun notifyResult(manager: NotificationManager?, title: String, text: String) {
-        val openIntent = PendingIntent.getActivity(
+    private fun notifyResult(
+        manager: NotificationManager?,
+        title: String,
+        text: String,
+        savedItem: SavedMediaResult? = null
+    ) {
+        val notifId = NOTIF_RESULT_ID + (System.currentTimeMillis() % 1000).toInt()
+        val openAppIntent = PendingIntent.getActivity(
             this,
             3,
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val notif = NotificationCompat.Builder(this, RahabiYtApp.CHANNEL_DOWNLOADS)
+        val builder = NotificationCompat.Builder(this, RahabiYtApp.CHANNEL_DOWNLOADS)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(text)
             .setAutoCancel(true)
-            .setContentIntent(openIntent)
-            .build()
-        manager?.notify(NOTIF_RESULT_ID + (System.currentTimeMillis() % 100).toInt(), notif)
+            .setContentIntent(openAppIntent)
+
+        if (savedItem != null) {
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(savedItem.uri, savedItem.mimeType)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val openMediaPi = PendingIntent.getActivity(
+                this,
+                2000 + notifId,
+                viewIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val shareIntent = Intent.createChooser(
+                Intent(Intent.ACTION_SEND).apply {
+                    type = savedItem.mimeType
+                    putExtra(Intent.EXTRA_STREAM, savedItem.uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                },
+                savedItem.title
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val shareMediaPi = PendingIntent.getActivity(
+                this,
+                3000 + notifId,
+                shareIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(android.R.drawable.ic_media_play, "Open", openMediaPi)
+            builder.addAction(android.R.drawable.ic_menu_share, "Share", shareMediaPi)
+        }
+
+        manager?.notify(notifId, builder.build())
     }
 
     override fun onDestroy() {

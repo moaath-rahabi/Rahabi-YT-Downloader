@@ -128,6 +128,7 @@ fun AboutScreen(
     onToggleAutoCheckAppUpdates: (Boolean) -> Unit,
     onToggleWifiOnly: (Boolean) -> Unit,
     onToggleClipboardAutoDetect: (Boolean) -> Unit,
+    onToggleSponsorBlock: (Boolean) -> Unit,
     onClearCache: () -> Unit,
     onToggleUseCookies: (Boolean) -> Unit,
     onConnectAccount: (SocialAccountPlatform) -> Unit,
@@ -442,6 +443,15 @@ fun AboutScreen(
                     subtitle = strings.clipboardAutoDetectHint,
                     checked = settings.clipboardAutoDetect,
                     onCheckedChange = onToggleClipboardAutoDetect
+                )
+
+                HorizontalDivider(color = colors.cardBorder)
+
+                SettingsSwitchRow(
+                    title = strings.sponsorBlockLabel,
+                    subtitle = strings.sponsorBlockHint,
+                    checked = settings.sponsorBlockEnabled,
+                    onCheckedChange = onToggleSponsorBlock
                 )
 
                 HorizontalDivider(color = colors.cardBorder)

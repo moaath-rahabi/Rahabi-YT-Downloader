@@ -24,6 +24,12 @@ enum class YtDlpChannel {
     STABLE
 }
 
+enum class LibrarySortOrder {
+    NEWEST,
+    LARGEST,
+    NAME
+}
+
 enum class MediaPlatform(val displayName: String, val colorHex: Long) {
     YOUTUBE("YouTube", 0xFFFF0033),
     FACEBOOK("Facebook", 0xFF1877F2),
@@ -194,6 +200,9 @@ data class DownloadTask(
     val savedUriString: String? = null,
     val savedMimeType: String? = null,
     val directMediaUrls: List<String> = emptyList(),
+    val customFileName: String? = null,
+    val clipStartSeconds: Long? = null,
+    val clipEndSeconds: Long? = null,
     val createdAt: Long = System.currentTimeMillis()
 ) {
     val isRunning: Boolean
@@ -214,7 +223,8 @@ data class AppSettings(
     val autoUpdateEngine: Boolean = true,
     val autoCheckAppUpdates: Boolean = true,
     val wifiOnlyDownloads: Boolean = false,
-    val clipboardAutoDetect: Boolean = true
+    val clipboardAutoDetect: Boolean = true,
+    val sponsorBlockEnabled: Boolean = false
 )
 
 data class HistoryEntry(
@@ -228,7 +238,8 @@ data class HistoryEntry(
     val thumbnailUrl: String? = null,
     val qualityLabel: String = "",
     val fileSizeBytes: Long = 0L,
-    val durationSeconds: Long = 0L
+    val durationSeconds: Long = 0L,
+    val sourceUrl: String? = null
 )
 
 enum class WhatsAppSource(

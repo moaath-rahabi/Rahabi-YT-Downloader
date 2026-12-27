@@ -15,9 +15,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,8 +53,10 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -67,10 +71,12 @@ import androidx.compose.material.icons.filled.Queue
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -131,6 +137,7 @@ import com.rahabi.ytdownloader.model.AudioBitrate
 import com.rahabi.ytdownloader.model.DownloadMode
 import com.rahabi.ytdownloader.model.DownloadTask
 import com.rahabi.ytdownloader.model.HistoryEntry
+import com.rahabi.ytdownloader.model.LibrarySortOrder
 import com.rahabi.ytdownloader.model.LinkedAccountStatus
 import com.rahabi.ytdownloader.model.MediaPlatform
 import com.rahabi.ytdownloader.model.PlaylistEntryItem
@@ -158,6 +165,11 @@ fun MainScreen(viewModel: MainViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val urlInput by viewModel.urlInput.collectAsStateWithLifecycle()
     val urlError by viewModel.urlError.collectAsStateWithLifecycle()
+    val customFileNameInput by viewModel.customFileNameInput.collectAsStateWithLifecycle()
+    val clipStartInput by viewModel.clipStartInput.collectAsStateWithLifecycle()
+    val clipEndInput by viewModel.clipEndInput.collectAsStateWithLifecycle()
+    val duplicateMatch by viewModel.duplicateMatch.collectAsStateWithLifecycle()
+    val isSavingThumbnail by viewModel.isSavingThumbnail.collectAsStateWithLifecycle()
     val preview by viewModel.preview.collectAsStateWithLifecycle()
     val selectedOptionId by viewModel.selectedOptionId.collectAsStateWithLifecycle()
     val isLoadingPreview by viewModel.isLoadingPreview.collectAsStateWithLifecycle()
@@ -248,6 +260,7 @@ fun MainScreen(viewModel: MainViewModel) {
                 onToggleAutoCheckAppUpdates = viewModel::setAutoCheckAppUpdates,
                 onToggleWifiOnly = viewModel::setWifiOnlyDownloads,
                 onToggleClipboardAutoDetect = viewModel::setClipboardAutoDetect,
+                onToggleSponsorBlock = viewModel::setSponsorBlockEnabled,
                 onClearCache = viewModel::clearAppCache,
                 onToggleUseCookies = viewModel::setUseCookies,
                 onConnectAccount = { activeLoginPlatform = it },
@@ -385,6 +398,11 @@ fun MainScreen(viewModel: MainViewModel) {
                                     settings = settings,
                                     urlInput = urlInput,
                                     urlError = urlError,
+                                    customFileNameInput = customFileNameInput,
+                                    clipStartInput = clipStartInput,
+                                    clipEndInput = clipEndInput,
+                                    duplicateMatch = duplicateMatch,
+                                    isSavingThumbnail = isSavingThumbnail,
                                     preview = preview,
                                     selectedOptionId = selectedOptionId,
                                     selectedPlaylistCount = selectedPlaylistIds.size,
@@ -400,6 +418,10 @@ fun MainScreen(viewModel: MainViewModel) {
                                     bottomContentPadding = bottomContentPadding,
                                     linkedAccounts = linkedAccounts,
                                     onUrlChange = viewModel::onUrlChange,
+                                    onCustomFileNameChange = viewModel::onCustomFileNameChange,
+                                    onClipStartChange = viewModel::onClipStartChange,
+                                    onClipEndChange = viewModel::onClipEndChange,
+                                    onSaveThumbnail = viewModel::savePreviewThumbnail,
                                     onPasteAndFetch = viewModel::applySharedText,
                                     onFetchPreview = viewModel::fetchPreview,
                                     onOpenPlaylistPicker = { showPlaylistSheet = true },
@@ -429,7 +451,11 @@ fun MainScreen(viewModel: MainViewModel) {
                                     onFolderPicked = viewModel::onWhatsAppFolderPicked,
                                     onRefresh = viewModel::refreshWhatsAppStatuses,
                                     onSaveItem = viewModel::saveWhatsAppStatus,
-                                    onSaveAll = viewModel::saveAllVisibleWhatsAppStatuses
+                                    onSaveAll = viewModel::saveAllVisibleWhatsAppStatuses,
+                                    onToggleSelect = viewModel::toggleWhatsAppSelection,
+                                    onSelectAllVisible = viewModel::selectAllVisibleWhatsApp,
+                                    onClearSelection = viewModel::clearWhatsAppSelection,
+                                    onSaveSelected = viewModel::saveSelectedWhatsAppStatuses
                                 )
 
                                 2 -> QueueTabContent(
@@ -440,11 +466,13 @@ fun MainScreen(viewModel: MainViewModel) {
                                     bottomContentPadding = bottomContentPadding,
                                     onPause = viewModel::pauseTask,
                                     onResume = viewModel::resumeTask,
-                                    onCancel = viewModel::cancelTask,
+                                    onRemove = viewModel::removeQueueTask,
                                     onPauseAll = viewModel::pauseAllTasks,
                                     onResumeRemaining = viewModel::resumeRemainingTasks,
                                     onClearCompleted = viewModel::clearCompletedTasks,
+                                    onClearAll = viewModel::clearAllQueueTasks,
                                     onClearLogs = viewModel::clearLogs,
+                                    onShowToast = viewModel::showBannerMessage,
                                     onGoToDownload = { selectedTab = 0 }
                                 )
 
@@ -454,6 +482,8 @@ fun MainScreen(viewModel: MainViewModel) {
                                     horizontalPad = horizontalPad,
                                     bottomContentPadding = bottomContentPadding,
                                     onRemove = viewModel::removeHistoryItem,
+                                    onClearAll = viewModel::clearAllHistory,
+                                    onShowToast = viewModel::showBannerMessage,
                                     onGoToDownload = { selectedTab = 0 }
                                 )
                             }
@@ -497,6 +527,11 @@ private fun DownloadTabContent(
     settings: AppSettings,
     urlInput: String,
     urlError: String?,
+    customFileNameInput: String,
+    clipStartInput: String,
+    clipEndInput: String,
+    duplicateMatch: DuplicateMatch?,
+    isSavingThumbnail: Boolean,
     preview: VideoPreview?,
     selectedOptionId: String?,
     selectedPlaylistCount: Int,
@@ -512,6 +547,10 @@ private fun DownloadTabContent(
     bottomContentPadding: Dp,
     linkedAccounts: List<LinkedAccountStatus>,
     onUrlChange: (String) -> Unit,
+    onCustomFileNameChange: (String) -> Unit,
+    onClipStartChange: (String) -> Unit,
+    onClipEndChange: (String) -> Unit,
+    onSaveThumbnail: () -> Unit,
     onPasteAndFetch: (String) -> Unit,
     onFetchPreview: () -> Unit,
     onOpenPlaylistPicker: () -> Unit,
@@ -558,6 +597,8 @@ private fun DownloadTabContent(
 
     val cardPad = if (isCompactHeight) 12.dp else 16.dp
     val fontScale = LocalDensity.current.fontScale
+    val batchUrls = remember(urlInput) { YtDlpEngine.extractAllUrls(urlInput) }
+    var showCustomizeSection by remember(preview?.url) { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -583,7 +624,9 @@ private fun DownloadTabContent(
                 },
                 isError = urlError != null,
                 supportingText = urlError?.let { { Text(it, color = colors.destructive) } },
-                singleLine = true,
+                singleLine = false,
+                minLines = 1,
+                maxLines = 4,
                 textStyle = MaterialTheme.typography.bodyMedium.copy(
                     textDirection = TextDirection.Ltr
                 ),
@@ -606,14 +649,33 @@ private fun DownloadTabContent(
                 }
             )
 
-            // Supported Platforms Hint OR Detected Platform Badge + Account Cookie Shortcut
+            // Batch multi-link indicator OR Supported Platforms Hint OR Detected Platform Badge
             val inputPlatform = remember(urlInput) {
                 YtDlpEngine.extractFirstUrl(urlInput)?.let { YtDlpEngine.detectPlatform(it) }
             }
             val inputAccountPlatform = inputPlatform?.let { CookieStore.platformForMedia(it) }
             val inputAccountLinked = inputAccountPlatform != null &&
                 linkedAccounts.any { it.platform == inputAccountPlatform && it.isConnected }
-            if (inputPlatform != null && inputPlatform != MediaPlatform.OTHER) {
+            if (batchUrls.size > 1) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = colors.emeraldTint,
+                    border = BorderStroke(1.dp, colors.emeraldBorder)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Default.Queue, null, tint = colors.emerald, modifier = Modifier.size(15.dp))
+                        Text(
+                            text = "${strings.batchLinksDetectedPrefix} ${batchUrls.size} ${strings.batchLinksDetectedSuffix}",
+                            style = TabularNumberStyle.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold),
+                            color = colors.emerald
+                        )
+                    }
+                }
+            } else if (inputPlatform != null && inputPlatform != MediaPlatform.OTHER) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -770,6 +832,53 @@ private fun DownloadTabContent(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                }
+            }
+        }
+
+        // Smart Duplicate Detection Banner
+        AnimatedVisibility(visible = duplicateMatch != null && batchUrls.size <= 1) {
+            duplicateMatch?.let { match ->
+                val hist = match.historyEntry
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = colors.emeraldTint,
+                    border = BorderStroke(1.dp, colors.emeraldBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = colors.emerald,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = if (hist != null) strings.duplicateInLibraryBanner else strings.duplicateInQueueBanner,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (hist != null) {
+                            TextButton(
+                                onClick = {
+                                    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                                        setDataAndType(Uri.parse(hist.uriString), hist.mimeType)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    runCatching { context.startActivity(viewIntent) }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.heightIn(min = 30.dp)
+                            ) {
+                                Text(strings.openExistingBtn, color = colors.emerald, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
             }
@@ -1055,6 +1164,145 @@ private fun DownloadTabContent(
                                 )
                             }
                         }
+
+                        // Compact utility chips: Save Thumbnail + Rename/Trim toggle
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (!info.thumbnailUrl.isNullOrBlank()) {
+                                Surface(
+                                    onClick = { if (!isSavingThumbnail) onSaveThumbnail() },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = colors.elevatedSurface,
+                                    border = BorderStroke(1.dp, colors.cardBorder)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        if (isSavingThumbnail) {
+                                            CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp, color = colors.emerald)
+                                        } else {
+                                            Icon(Icons.Default.Image, null, tint = colors.emerald, modifier = Modifier.size(14.dp))
+                                        }
+                                        Text(
+                                            text = strings.saveThumbnailBtn,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = colors.textPrimary
+                                        )
+                                    }
+                                }
+                            }
+                            Surface(
+                                onClick = { showCustomizeSection = !showCustomizeSection },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (showCustomizeSection || customFileNameInput.isNotBlank() || clipStartInput.isNotBlank() || clipEndInput.isNotBlank()) {
+                                    colors.emeraldTint
+                                } else {
+                                    colors.elevatedSurface
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (showCustomizeSection || customFileNameInput.isNotBlank() || clipStartInput.isNotBlank() || clipEndInput.isNotBlank()) {
+                                        colors.emeraldBorder
+                                    } else {
+                                        colors.cardBorder
+                                    }
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(Icons.Default.ContentCut, null, tint = colors.emerald, modifier = Modifier.size(14.dp))
+                                    Text(
+                                        text = strings.customizeOptionsToggle,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = colors.textPrimary
+                                    )
+                                }
+                            }
+                        }
+
+                        AnimatedVisibility(visible = showCustomizeSection) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = customFileNameInput,
+                                    onValueChange = onCustomFileNameChange,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    label = { Text(strings.customFilenameLabel, style = MaterialTheme.typography.labelSmall) },
+                                    placeholder = {
+                                        Text(
+                                            text = strings.customFilenamePlaceholder,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = colors.emerald,
+                                        unfocusedBorderColor = colors.cardBorder,
+                                        focusedContainerColor = colors.elevatedSurface,
+                                        unfocusedContainerColor = colors.elevatedSurface,
+                                        cursorColor = colors.emerald
+                                    )
+                                )
+                                if (!info.isPhotoPost) {
+                                    Text(
+                                        text = strings.trimSectionLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = colors.textMuted
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedTextField(
+                                            value = clipStartInput,
+                                            onValueChange = onClipStartChange,
+                                            modifier = Modifier.weight(1f),
+                                            label = { Text(strings.clipStartLabel, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                            singleLine = true,
+                                            textStyle = TabularNumberStyle.copy(fontSize = 13.sp, textDirection = TextDirection.Ltr),
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = OutlinedTextFieldDefaults.colors(
+                                                focusedBorderColor = colors.emerald,
+                                                unfocusedBorderColor = colors.cardBorder,
+                                                focusedContainerColor = colors.elevatedSurface,
+                                                unfocusedContainerColor = colors.elevatedSurface,
+                                                cursorColor = colors.emerald
+                                            )
+                                        )
+                                        OutlinedTextField(
+                                            value = clipEndInput,
+                                            onValueChange = onClipEndChange,
+                                            modifier = Modifier.weight(1f),
+                                            label = { Text(strings.clipEndLabel, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                            singleLine = true,
+                                            textStyle = TabularNumberStyle.copy(fontSize = 13.sp, textDirection = TextDirection.Ltr),
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = OutlinedTextFieldDefaults.colors(
+                                                focusedBorderColor = colors.emerald,
+                                                unfocusedBorderColor = colors.cardBorder,
+                                                focusedContainerColor = colors.elevatedSurface,
+                                                unfocusedContainerColor = colors.elevatedSurface,
+                                                cursorColor = colors.emerald
+                                            )
+                                        )
+                                    }
+                                    Text(
+                                        text = strings.clipHint,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.textMuted
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1211,6 +1459,7 @@ private fun DownloadTabContent(
         // 4. Prominent Emerald Gradient CTA
         val ctaLabel = when {
             isExpandingPlaylist -> strings.loadingPlaylist
+            batchUrls.size > 1 -> "${strings.addBatchToQueuePrefix} (${batchUrls.size})"
             hasActiveQueue -> strings.addToQueue
             else -> strings.startDownload
         }
@@ -1468,17 +1717,20 @@ private fun QueueTabContent(
     bottomContentPadding: Dp,
     onPause: (String) -> Unit,
     onResume: (String) -> Unit,
-    onCancel: (String) -> Unit,
+    onRemove: (String) -> Unit,
     onPauseAll: () -> Unit,
     onResumeRemaining: () -> Unit,
     onClearCompleted: () -> Unit,
+    onClearAll: () -> Unit,
     onClearLogs: () -> Unit,
+    onShowToast: (String) -> Unit,
     onGoToDownload: () -> Unit
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.rahabiColors
     var logsExpanded by remember { mutableStateOf(false) }
     var filterTab by remember { mutableIntStateOf(0) }
+    var showClearAllDialog by remember { mutableStateOf(false) }
 
     val totalCount = tasks.size
     val completedCount = tasks.count { it.status == TaskStatus.COMPLETED }
@@ -1596,6 +1848,20 @@ private fun QueueTabContent(
                                 )
                             }
                         }
+                        if (tasks.isNotEmpty()) {
+                            TextButton(
+                                onClick = { showClearAllDialog = true },
+                                modifier = Modifier.heightIn(min = 36.dp)
+                            ) {
+                                Icon(Icons.Default.DeleteSweep, null, tint = colors.destructive, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = strings.clearAllQueue,
+                                    color = colors.destructive,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1630,7 +1896,12 @@ private fun QueueTabContent(
                     task = task,
                     onPause = { onPause(task.id) },
                     onResume = { onResume(task.id) },
-                    onCancel = { onCancel(task.id) }
+                    onRemove = { onRemove(task.id) },
+                    onCopyUrl = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText("url", task.url))
+                        onShowToast(strings.linkCopiedToast)
+                    }
                 )
             }
         }
@@ -1702,15 +1973,43 @@ private fun QueueTabContent(
             }
         }
     }
+
+    if (showClearAllDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearAllDialog = false },
+            containerColor = colors.surface,
+            titleContentColor = colors.textPrimary,
+            textContentColor = colors.textMuted,
+            title = { Text(strings.clearAllQueueConfirmTitle, fontWeight = FontWeight.Bold) },
+            text = { Text(strings.clearAllQueueConfirmMsg) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearAllDialog = false
+                        onClearAll()
+                    }
+                ) {
+                    Text(strings.confirmClearBtn, color = colors.destructive, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearAllDialog = false }) {
+                    Text(strings.cancel, color = colors.textMuted)
+                }
+            }
+        )
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun QueueTaskCard(
     strings: AppStrings,
     task: DownloadTask,
     onPause: () -> Unit,
     onResume: () -> Unit,
-    onCancel: () -> Unit
+    onRemove: () -> Unit,
+    onCopyUrl: () -> Unit
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.rahabiColors
@@ -1734,7 +2033,12 @@ private fun QueueTaskCard(
         contentPadding = 12.dp
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = onCopyUrl
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -1848,11 +2152,13 @@ private fun QueueTaskCard(
                 if (task.status == TaskStatus.COMPLETED && !task.savedUriString.isNullOrBlank()) {
                     val mime = task.savedMimeType ?: "video/mp4"
                     CircularIconAction(
-                        icon = Icons.Default.PlayArrow,
+                        icon = if (mime.startsWith("image/")) Icons.Default.Image else Icons.Default.PlayArrow,
                         contentDescription = strings.openFile,
                         tint = colors.onEmerald,
                         containerColor = colors.emerald,
                         borderColor = colors.emerald,
+                        size = 32.dp,
+                        iconSize = 16.dp,
                         onClick = {
                             val viewIntent = Intent(Intent.ACTION_VIEW).apply {
                                 setDataAndType(Uri.parse(task.savedUriString), mime)
@@ -1867,6 +2173,8 @@ private fun QueueTaskCard(
                         tint = colors.textPrimary,
                         containerColor = colors.elevatedSurface,
                         borderColor = colors.cardBorder,
+                        size = 32.dp,
+                        iconSize = 15.dp,
                         onClick = {
                             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = mime
@@ -1876,14 +2184,24 @@ private fun QueueTaskCard(
                             runCatching { context.startActivity(Intent.createChooser(shareIntent, task.title)) }
                         }
                     )
-                } else if (task.status != TaskStatus.COMPLETED) {
                     CircularIconAction(
-                        icon = Icons.Default.Close,
-                        contentDescription = strings.cancel,
+                        icon = Icons.Default.DeleteOutline,
+                        contentDescription = strings.removeFromQueue,
                         tint = colors.destructive,
                         containerColor = colors.destructive.copy(alpha = 0.10f),
                         borderColor = colors.destructive.copy(alpha = 0.35f),
-                        onClick = onCancel
+                        size = 30.dp,
+                        iconSize = 15.dp,
+                        onClick = onRemove
+                    )
+                } else {
+                    CircularIconAction(
+                        icon = Icons.Default.Close,
+                        contentDescription = strings.removeFromQueue,
+                        tint = colors.destructive,
+                        containerColor = colors.destructive.copy(alpha = 0.10f),
+                        borderColor = colors.destructive.copy(alpha = 0.35f),
+                        onClick = onRemove
                     )
                 }
             }
@@ -1907,17 +2225,22 @@ private fun LibraryTabContent(
     horizontalPad: Dp,
     bottomContentPadding: Dp,
     onRemove: (String) -> Unit,
+    onClearAll: () -> Unit,
+    onShowToast: (String) -> Unit,
     onGoToDownload: () -> Unit
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.rahabiColors
     var searchQuery by remember { mutableStateOf("") }
     var filterTab by remember { mutableIntStateOf(0) } // 0: All, 1: Videos, 2: Audio, 3: Photos
+    var sortOrder by remember { mutableStateOf(LibrarySortOrder.NEWEST) }
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+    var showClearAllDialog by remember { mutableStateOf(false) }
 
     val totalBytes = remember(history) { history.sumOf { it.fileSizeBytes.coerceAtLeast(0L) } }
-    val filtered = remember(history, searchQuery, filterTab) {
+    val filtered = remember(history, searchQuery, filterTab, sortOrder) {
         val q = searchQuery.trim().lowercase()
-        history.filter { item ->
+        val matched = history.filter { item ->
             val isAudio = item.mode == DownloadMode.AUDIO_MP3 || item.mimeType.startsWith("audio/")
             val isImage = item.mimeType.startsWith("image/")
             val catOk = when (filterTab) {
@@ -1930,6 +2253,11 @@ private fun LibraryTabContent(
                 item.title.lowercase().contains(q) ||
                 item.qualityLabel.lowercase().contains(q)
             catOk && searchOk
+        }
+        when (sortOrder) {
+            LibrarySortOrder.NEWEST -> matched.sortedByDescending { it.timestampMillis }
+            LibrarySortOrder.LARGEST -> matched.sortedByDescending { it.fileSizeBytes }
+            LibrarySortOrder.NAME -> matched.sortedBy { it.title.lowercase() }
         }
     }
 
@@ -2013,27 +2341,96 @@ private fun LibraryTabContent(
         }
 
         item(key = "lib_storage") {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = colors.elevatedSurface,
-                border = BorderStroke(1.dp, colors.cardBorder)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = colors.elevatedSurface,
+                    border = BorderStroke(1.dp, colors.cardBorder),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Default.FolderOpen, null, tint = colors.emerald, modifier = Modifier.size(16.dp))
-                    Text(
-                        text = storageText,
-                        style = TabularNumberStyle.copy(fontSize = 11.sp),
-                        color = colors.textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Default.FolderOpen, null, tint = colors.emerald, modifier = Modifier.size(16.dp))
+                        Text(
+                            text = storageText,
+                            style = TabularNumberStyle.copy(fontSize = 11.sp),
+                            color = colors.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
+
+                Box {
+                    val sortLabel = when (sortOrder) {
+                        LibrarySortOrder.NEWEST -> strings.sortNewest
+                        LibrarySortOrder.LARGEST -> strings.sortLargest
+                        LibrarySortOrder.NAME -> strings.sortName
+                    }
+                    Surface(
+                        onClick = { sortMenuExpanded = true },
+                        shape = RoundedCornerShape(10.dp),
+                        color = colors.elevatedSurface,
+                        border = BorderStroke(1.dp, colors.cardBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.Sort, null, tint = colors.emerald, modifier = Modifier.size(15.dp))
+                            Text(
+                                text = sortLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textPrimary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = sortMenuExpanded,
+                        onDismissRequest = { sortMenuExpanded = false },
+                        containerColor = colors.elevatedSurface
+                    ) {
+                        listOf(
+                            LibrarySortOrder.NEWEST to strings.sortNewest,
+                            LibrarySortOrder.LARGEST to strings.sortLargest,
+                            LibrarySortOrder.NAME to strings.sortName
+                        ).forEach { (order, label) ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = label,
+                                        color = if (sortOrder == order) colors.emerald else colors.textPrimary,
+                                        fontWeight = if (sortOrder == order) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                onClick = {
+                                    sortOrder = order
+                                    sortMenuExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                CircularIconAction(
+                    icon = Icons.Default.DeleteSweep,
+                    contentDescription = strings.clearAllLibrary,
+                    tint = colors.destructive,
+                    containerColor = colors.destructive.copy(alpha = 0.10f),
+                    borderColor = colors.destructive.copy(alpha = 0.35f),
+                    size = 32.dp,
+                    iconSize = 16.dp,
+                    onClick = { showClearAllDialog = true }
+                )
             }
         }
 
@@ -2082,10 +2479,43 @@ private fun LibraryTabContent(
                         runCatching { context.startActivity(folderIntent) }
                             .onFailure { runCatching { context.startActivity(fallbackIntent) } }
                     },
+                    onCopyLink = if (!item.sourceUrl.isNullOrBlank()) {
+                        {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("url", item.sourceUrl))
+                            onShowToast(strings.linkCopiedToast)
+                        }
+                    } else null,
                     onRemove = { onRemove(item.id) }
                 )
             }
         }
+    }
+
+    if (showClearAllDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearAllDialog = false },
+            containerColor = colors.surface,
+            titleContentColor = colors.textPrimary,
+            textContentColor = colors.textMuted,
+            title = { Text(strings.clearAllLibraryConfirmTitle, fontWeight = FontWeight.Bold) },
+            text = { Text(strings.clearAllLibraryConfirmMsg) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearAllDialog = false
+                        onClearAll()
+                    }
+                ) {
+                    Text(strings.confirmClearBtn, color = colors.destructive, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearAllDialog = false }) {
+                    Text(strings.cancel, color = colors.textMuted)
+                }
+            }
+        )
     }
 }
 
@@ -2096,6 +2526,7 @@ private fun LibraryMediaCard(
     onOpen: () -> Unit,
     onShare: () -> Unit,
     onOpenFolder: () -> Unit,
+    onCopyLink: (() -> Unit)?,
     onRemove: () -> Unit
 ) {
     val colors = MaterialTheme.rahabiColors
@@ -2250,6 +2681,16 @@ private fun LibraryMediaCard(
                                 onOpenFolder()
                             }
                         )
+                        if (onCopyLink != null) {
+                            DropdownMenuItem(
+                                text = { Text(strings.copyLink, color = colors.textPrimary) },
+                                leadingIcon = { Icon(Icons.Default.ContentCopy, null, tint = colors.emerald) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onCopyLink()
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text(strings.deleteItem, color = colors.destructive) },
                             leadingIcon = { Icon(Icons.Default.DeleteOutline, null, tint = colors.destructive) },

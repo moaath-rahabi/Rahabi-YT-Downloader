@@ -6,9 +6,11 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +44,8 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.CircularProgressIndicator
@@ -89,7 +93,7 @@ import com.rahabi.ytdownloader.ui.components.RahabiSegmentedControl
 import com.rahabi.ytdownloader.ui.theme.TabularNumberStyle
 import com.rahabi.ytdownloader.ui.theme.rahabiColors
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun WhatsAppStatusTabContent(
     strings: AppStrings,
@@ -101,7 +105,11 @@ fun WhatsAppStatusTabContent(
     onFolderPicked: (WhatsAppSource, Uri?) -> Unit,
     onRefresh: () -> Unit,
     onSaveItem: (WhatsAppStatusItem) -> Unit,
-    onSaveAll: () -> Unit
+    onSaveAll: () -> Unit,
+    onToggleSelect: (String) -> Unit,
+    onSelectAllVisible: () -> Unit,
+    onClearSelection: () -> Unit,
+    onSaveSelected: () -> Unit
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.rahabiColors
@@ -259,8 +267,92 @@ fun WhatsAppStatusTabContent(
                 }
             }
         } else {
-            // Filter + Actions Bar
-            FlowRow(
+            // Multi-select Action Bar OR Filter + Actions Bar
+            if (state.isSelectionMode) {
+                val selectedItems = state.items.filter { it.id in state.selectedIds }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.emeraldTint,
+                    border = BorderStroke(1.dp, colors.emeraldBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    FlowRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            IconButton(onClick = onClearSelection, modifier = Modifier.size(30.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Close", tint = colors.textPrimary, modifier = Modifier.size(18.dp))
+                            }
+                            Text(
+                                text = "${selectedItems.size} ${strings.waSelectedCountSuffix}",
+                                style = TabularNumberStyle.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Bold),
+                                color = colors.emerald
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            CircularIconAction(
+                                icon = Icons.Default.SelectAll,
+                                contentDescription = strings.selectAll,
+                                tint = colors.textPrimary,
+                                containerColor = colors.elevatedSurface,
+                                borderColor = colors.cardBorder,
+                                size = 32.dp,
+                                iconSize = 16.dp,
+                                onClick = onSelectAllVisible
+                            )
+                            Surface(
+                                onClick = { if (!state.isSavingAll) onSaveSelected() },
+                                shape = RoundedCornerShape(10.dp),
+                                color = colors.emerald
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Default.Download, null, tint = colors.onEmerald, modifier = Modifier.size(14.dp))
+                                    Text(
+                                        text = strings.waSaveSelectedBtn,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = colors.onEmerald
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = {
+                                    shareMultipleStatusItems(context, selectedItems)
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = colors.elevatedSurface,
+                                border = BorderStroke(1.dp, colors.cardBorder)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Default.Share, null, tint = colors.textPrimary, modifier = Modifier.size(14.dp))
+                                    Text(
+                                        text = strings.waShareSelectedBtn,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = colors.textPrimary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -418,11 +510,18 @@ fun WhatsAppStatusTabContent(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(visibleItems, key = { it.id }) { item ->
+                            val isSelected = item.id in state.selectedIds
                             StatusGridTile(
                                 item = item,
                                 isSaving = item.id in state.savingIds,
+                                isSelectionMode = state.isSelectionMode,
+                                isSelected = isSelected,
                                 strings = strings,
-                                onPreview = { previewItem = item },
+                                onPreview = {
+                                    if (state.isSelectionMode) onToggleSelect(item.id)
+                                    else previewItem = item
+                                },
+                                onLongPress = { onToggleSelect(item.id) },
                                 onSave = { onSaveItem(item) },
                                 onShare = { shareStatusItem(context, item) }
                             )
@@ -441,6 +540,7 @@ fun WhatsAppStatusTabContent(
             strings = strings,
             onSave = { onSaveItem(syncedItem) },
             onShare = { shareStatusItem(context, syncedItem) },
+            onRepost = { repostStatusToWhatsApp(context, syncedItem) },
             onPlay = { openStatusExternally(context, syncedItem) },
             onDismiss = { previewItem = null }
         )
@@ -502,12 +602,16 @@ private fun FilterChipPill(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun StatusGridTile(
     item: WhatsAppStatusItem,
     isSaving: Boolean,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
     strings: AppStrings,
     onPreview: () -> Unit,
+    onLongPress: () -> Unit,
     onSave: () -> Unit,
     onShare: () -> Unit
 ) {
@@ -528,11 +632,18 @@ private fun StatusGridTile(
             .clip(RoundedCornerShape(18.dp))
             .background(colors.elevatedSurface)
             .border(
-                1.dp,
-                if (item.isSaved) colors.emeraldBorder else colors.cardBorder,
+                if (isSelected) 2.5.dp else 1.dp,
+                when {
+                    isSelected -> colors.emerald
+                    item.isSaved -> colors.emeraldBorder
+                    else -> colors.cardBorder
+                },
                 RoundedCornerShape(18.dp)
             )
-            .clickable(onClick = onPreview)
+            .combinedClickable(
+                onClick = onPreview,
+                onLongClick = onLongPress
+            )
     ) {
         AsyncImage(
             model = model,
@@ -577,7 +688,25 @@ private fun StatusGridTile(
                 Spacer(Modifier.size(1.dp))
             }
 
-            if (item.isSaved) {
+            if (isSelectionMode) {
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(if (isSelected) colors.emerald else Color.Black.copy(alpha = 0.45f))
+                        .border(1.5.dp, if (isSelected) colors.emerald else Color.White, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = colors.onEmerald,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            } else if (item.isSaved) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = colors.emerald
@@ -606,8 +735,8 @@ private fun StatusGridTile(
             }
         }
 
-        // Bottom scrim with Save + Share buttons
-        Box(
+        // Bottom scrim with Save + Share buttons (hidden during multi-select)
+        if (!isSelectionMode) Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
@@ -690,6 +819,7 @@ private fun StatusPreviewDialog(
     strings: AppStrings,
     onSave: () -> Unit,
     onShare: () -> Unit,
+    onRepost: () -> Unit,
     onPlay: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -779,7 +909,7 @@ private fun StatusPreviewDialog(
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 EmeraldGradientButton(
                     text = if (item.isSaved) strings.waSavedBadge else strings.waSaveBtn,
@@ -790,14 +920,24 @@ private fun StatusPreviewDialog(
                     modifier = Modifier.weight(1f)
                 )
                 OutlinedButton(
+                    onClick = onRepost,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, colors.emeraldBorder),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Icon(Icons.Default.Repeat, null, tint = colors.emerald, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(strings.waRepostBtn, color = colors.emerald, maxLines = 1)
+                }
+                OutlinedButton(
                     onClick = onShare,
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
                     modifier = Modifier.height(48.dp)
                 ) {
-                    Icon(Icons.Default.Share, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(strings.shareFile, color = Color.White)
+                    Icon(Icons.Default.Share, null, tint = Color.White, modifier = Modifier.size(17.dp))
                 }
             }
         }
@@ -813,6 +953,38 @@ private fun shareStatusItem(context: Context, item: WhatsAppStatusItem) {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, item.fileName))
+    }
+}
+
+private fun shareMultipleStatusItems(context: Context, items: List<WhatsAppStatusItem>) {
+    if (items.isEmpty()) return
+    if (items.size == 1) {
+        shareStatusItem(context, items.first())
+        return
+    }
+    runCatching {
+        val uris = ArrayList(items.map { Uri.parse(it.uriString) })
+        val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "*/*"
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, "${items.size} statuses"))
+    }
+}
+
+private fun repostStatusToWhatsApp(context: Context, item: WhatsAppStatusItem) {
+    val uri = Uri.parse(item.uriString)
+    val targeted = Intent(Intent.ACTION_SEND).apply {
+        type = item.mimeType
+        putExtra(Intent.EXTRA_STREAM, uri)
+        setPackage(item.source.packageName)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    runCatching {
+        context.startActivity(targeted)
+    }.onFailure {
+        shareStatusItem(context, item)
     }
 }
 

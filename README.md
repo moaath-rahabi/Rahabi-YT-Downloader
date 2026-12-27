@@ -44,18 +44,21 @@ Native Android application built with **Kotlin + Jetpack Compose** and powered l
 
 YouTube · Facebook · Instagram (Reels, Videos, Photos & Carousels) · TikTok · X (Twitter) · Dailymotion · Reddit · Vimeo · SoundCloud (and 1,000+ extractors supported by the download engine).
 
-## Key Features (`v1.7.1`)
+## Key Features (`v1.8.0`)
 
+- **Queue & Library Polish:** Direct single-tap remove button on every Queue card (completed, paused, failed, or active), **Clear All** with confirmation (in-app list only — downloaded files stay safely on your phone), Library sorting (**Newest / Largest / Name**), **Copy Source Link**, and **Open / Share** action buttons directly on download-complete notifications.
+- **Smart Download Tools:** **Trim / Clip** exact time ranges (`MM:SS` / `HH:MM:SS`), **Custom Filename** before downloading, **Batch Multi-Link** paste (one URL per line), **Duplicate Link Detection**, one-tap **Save Cover / Thumbnail**, and optional YouTube **SponsorBlock** skipping in Settings.
+- **WhatsApp Status Multi-Select & Repost:** Long-press any status to multi-select, save, or share multiple statuses at once, plus one-tap **Repost** to WhatsApp / WhatsApp Business from preview.
 - **Instagram Videos, Stories, Photos & Carousels:** Uses Instagram's mobile API with local cookies plus `--ignore-no-formats-error` extraction so single photos and multi-slide carousels download directly to `Pictures/RahabiDownloader` and appear under the **Photos** filter in the Library.
 - **Background & Screen-Lock Resumable Updates:** Both in-app APK upgrades and Download Engine updates run inside a Foreground Service with `WakeLock` + `WifiLock` and HTTP `Range` resume (**Continue in Background / Pause / Resume / Cancel** + tap-to-install notification).
-- **App Settings & Controls (`⚙️`):** Switch Download Engine channel (**Fast** / **Stable**), toggle automatic app & engine updates, enforce **Wi-Fi Only Downloads**, toggle **Clipboard Auto-Detect**, and clear temporary cache in one tap.
+- **App Settings & Controls (`⚙️`):** Switch Download Engine channel (**Fast** / **Stable**), toggle automatic app & engine updates, enforce **Wi-Fi Only Downloads**, toggle **Clipboard Auto-Detect** & **SponsorBlock**, and clear temporary cache in one tap.
 - **WhatsApp & WhatsApp Business Status Saver:** Read-only access to `.Statuses` via Android's official Storage Access Framework (`ACTION_OPEN_DOCUMENT_TREE`), with Photo/Video filters, real video frame thumbnails, one-tap Save / Save All & Share, and automatic saving into `Pictures/RahabiStatus`, `Movies/RahabiStatus`, and the in-app Library.
 - **Obsidian & Emerald Tech UI:** Responsive Jetpack Compose design with 4-tab floating glass navigation (`Download`, `Status`, `Queue`, `Library`), Dark & Light themes, and instant **Arabic (RTL) / English (LTR)** switching.
 - **Instant Preview & Resolution Size Picker:** Inspect video thumbnail, title, channel, duration, and estimated file sizes (`4K / 2160p`, `1080p`, `720p`, `480p`, or `MP3` at `320 / 192 / 128 kbps`) before downloading.
 - **Playlists with Progressive Saving:** Pick specific videos from a playlist, track per-video progress, and open completed files immediately without waiting for the entire playlist.
 - **Pause, Resume & Retry Queue:** Persistent download queue with `--continue` (`.part`) resume support plus live speed, downloaded size, and ETA in both the Queue tab and foreground notification.
 - **Optional On-Device Account Linking (Stories & Private Clips):** Sign in locally inside an isolated `WebView` for Instagram, Facebook, X, or TikTok. Passwords are never read or stored; only session cookies and sanitized browser headers are kept inside the app's private sandbox.
-- **Share Sheet Integration & Compact Signed APK:** Share any link directly to **Rahabi Downloader**, optimized with R8 code & resource shrinking (`53.74 MB` `arm64-v8a` APK).
+- **Share Sheet Integration & Compact Signed APK:** Share any link directly to **Rahabi Downloader**, optimized with R8 code & resource shrinking.
 - **Clean Public Storage:** Saves videos & audio to `Downloads/RahabiDownloader` and photos to `Pictures/RahabiDownloader` via Android `MediaStore`, with searchable in-app Library playback (`All · Videos · Audio · Photos`).
 
 ## Security, Privacy & Verification

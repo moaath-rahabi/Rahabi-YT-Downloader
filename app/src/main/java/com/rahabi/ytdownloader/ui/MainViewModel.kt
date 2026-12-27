@@ -43,6 +43,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
+data class DuplicateMatch(
+    val inQueue: Boolean,
+    val historyEntry: HistoryEntry?
+)
+
 data class WhatsAppStatusUiState(
     val selectedSource: WhatsAppSource = WhatsAppSource.WHATSAPP,
     val filter: WhatsAppStatusFilter = WhatsAppStatusFilter.ALL,
@@ -50,7 +55,8 @@ data class WhatsAppStatusUiState(
     val isLoading: Boolean = false,
     val items: List<WhatsAppStatusItem> = emptyList(),
     val savingIds: Set<String> = emptySet(),
-    val isSavingAll: Boolean = false
+    val isSavingAll: Boolean = false,
+    val selectedIds: Set<String> = emptySet()
 ) {
     val visibleItems: List<WhatsAppStatusItem>
         get() = when (filter) {
@@ -58,6 +64,9 @@ data class WhatsAppStatusUiState(
             WhatsAppStatusFilter.IMAGES -> items.filterNot { it.isVideo }
             WhatsAppStatusFilter.VIDEOS -> items.filter { it.isVideo }
         }
+
+    val isSelectionMode: Boolean
+        get() = selectedIds.isNotEmpty()
 }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -75,6 +84,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _urlError = MutableStateFlow<String?>(null)
     val urlError: StateFlow<String?> = _urlError.asStateFlow()
+
+    private val _customFileNameInput = MutableStateFlow("")
+    val customFileNameInput: StateFlow<String> = _customFileNameInput.asStateFlow()
+
+    private val _clipStartInput = MutableStateFlow("")
+    val clipStartInput: StateFlow<String> = _clipStartInput.asStateFlow()
+
+    private val _clipEndInput = MutableStateFlow("")
+    val clipEndInput: StateFlow<String> = _clipEndInput.asStateFlow()
+
+    private val _duplicateMatch = MutableStateFlow<DuplicateMatch?>(null)
+    val duplicateMatch: StateFlow<DuplicateMatch?> = _duplicateMatch.asStateFlow()
+
+    private val _isSavingThumbnail = MutableStateFlow(false)
+    val isSavingThumbnail: StateFlow<Boolean> = _isSavingThumbnail.asStateFlow()
 
     private val _preview = MutableStateFlow<VideoPreview?>(null)
     val preview: StateFlow<VideoPreview?> = _preview.asStateFlow()
@@ -187,13 +211,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onUrlChange(value: String) {
         _urlInput.value = value
         _urlError.value = null
-        val extracted = YtDlpEngine.extractFirstUrl(value)
-        if (extracted != null && YtDlpEngine.isPurePlaylistUrl(extracted) &&
+        val allUrls = YtDlpEngine.extractAllUrls(value)
+        val extracted = allUrls.firstOrNull()
+        if (allUrls.size == 1 && extracted != null && YtDlpEngine.isPurePlaylistUrl(extracted) &&
             _settings.value.defaultMode != DownloadMode.PLAYLIST
         ) {
             updateSettings { it.copy(defaultMode = DownloadMode.PLAYLIST) }
         }
-        if (_preview.value != null && extracted != _preview.value?.url) {
+        if (_preview.value != null && (allUrls.size != 1 || extracted != _preview.value?.url)) {
             previewJob?.cancel()
             _preview.value = null
             _selectedOptionId.value = null
@@ -202,19 +227,72 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _previewError.value = null
             _isLoadingPreview.value = false
             _isLoadingSizes.value = false
+            _customFileNameInput.value = ""
+            _clipStartInput.value = ""
+            _clipEndInput.value = ""
+        }
+        refreshDuplicateMatch(value)
+    }
+
+    fun onCustomFileNameChange(value: String) {
+        _customFileNameInput.value = value
+    }
+
+    fun onClipStartChange(value: String) {
+        _clipStartInput.value = value
+        _urlError.value = null
+    }
+
+    fun onClipEndChange(value: String) {
+        _clipEndInput.value = value
+        _urlError.value = null
+    }
+
+    private fun refreshDuplicateMatch(rawInput: String) {
+        val allUrls = YtDlpEngine.extractAllUrls(rawInput)
+        if (allUrls.size != 1) {
+            _duplicateMatch.value = null
+            return
+        }
+        val target = normalizeUrlForCompare(allUrls.first())
+        val inQueue = DownloadStateHolder.tasks.value.any {
+            it.status != TaskStatus.CANCELLED && normalizeUrlForCompare(it.url) == target
+        }
+        val histEntry = _history.value.firstOrNull { entry ->
+            !entry.sourceUrl.isNullOrBlank() && normalizeUrlForCompare(entry.sourceUrl) == target
+        }
+        _duplicateMatch.value = if (inQueue || histEntry != null) {
+            DuplicateMatch(inQueue = inQueue, historyEntry = histEntry)
+        } else {
+            null
         }
     }
 
+    private fun normalizeUrlForCompare(raw: String): String =
+        raw.trim().trimEnd('/').lowercase()
+
     fun applySharedText(rawText: String?) {
         if (rawText.isNullOrBlank()) return
-        val extracted = YtDlpEngine.extractFirstUrl(rawText) ?: rawText.trim()
+        val allUrls = YtDlpEngine.extractAllUrls(rawText)
+        if (allUrls.size > 1) {
+            _urlInput.value = allUrls.joinToString("\n")
+            _urlError.value = null
+            _preview.value = null
+            _duplicateMatch.value = null
+            return
+        }
+        val extracted = allUrls.firstOrNull() ?: rawText.trim()
         _urlInput.value = extracted
         _urlError.value = null
+        _customFileNameInput.value = ""
+        _clipStartInput.value = ""
+        _clipEndInput.value = ""
         if (YtDlpEngine.isPurePlaylistUrl(extracted) &&
             _settings.value.defaultMode != DownloadMode.PLAYLIST
         ) {
             updateSettings { it.copy(defaultMode = DownloadMode.PLAYLIST) }
         }
+        refreshDuplicateMatch(extracted)
         fetchPreview()
     }
 
@@ -395,6 +473,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         updateSettings { it.copy(clipboardAutoDetect = enabled) }
     }
 
+    fun setSponsorBlockEnabled(enabled: Boolean) {
+        updateSettings { it.copy(sponsorBlockEnabled = enabled) }
+    }
+
+    fun showBannerMessage(message: String) {
+        _bannerMessage.value = message
+    }
+
+    fun savePreviewThumbnail() {
+        val currentPreview = _preview.value ?: return
+        val thumbUrl = currentPreview.thumbnailUrl?.takeIf { it.isNotBlank() } ?: return
+        if (_isSavingThumbnail.value) return
+        val strings = stringsFor(_settings.value.language)
+        _isSavingThumbnail.value = true
+        viewModelScope.launch {
+            val result = runCatching {
+                YtDlpEngine.downloadThumbnailToGallery(
+                    context = getApplication(),
+                    thumbnailUrl = thumbUrl,
+                    title = YtDlpEngine.sanitizeCustomFileName(_customFileNameInput.value) ?: currentPreview.title
+                )
+            }
+            result.onSuccess { saved ->
+                val entry = HistoryEntry(
+                    id = UUID.randomUUID().toString(),
+                    title = saved.title,
+                    fileName = saved.fileName,
+                    uriString = saved.uri.toString(),
+                    mimeType = saved.mimeType,
+                    mode = DownloadMode.SINGLE_VIDEO,
+                    timestampMillis = System.currentTimeMillis(),
+                    thumbnailUrl = thumbUrl,
+                    qualityLabel = strings.saveThumbnailBtn,
+                    fileSizeBytes = saved.fileSizeBytes,
+                    durationSeconds = 0L,
+                    sourceUrl = currentPreview.url
+                )
+                repo.prependHistory(entry)
+                _history.update { current ->
+                    if (current.any { it.id == entry.id }) current else listOf(entry) + current
+                }
+                _bannerMessage.value = strings.thumbnailSavedToast
+            }.onFailure { err ->
+                _bannerMessage.value = "${strings.thumbnailSaveFailedToast} (${err.localizedMessage ?: "error"})"
+            }
+            _isSavingThumbnail.value = false
+        }
+    }
+
     fun refreshCacheSize() {
         viewModelScope.launch(Dispatchers.IO) {
             _cacheSizeBytes.value = YtDlpEngine.calculateCacheSizeBytes(getApplication())
@@ -451,13 +578,76 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun enqueueDownload(onEnqueued: () -> Unit = {}) {
         val strings = stringsFor(_settings.value.language)
-        val extracted = YtDlpEngine.extractFirstUrl(_urlInput.value)
-        if (extracted == null) {
+        val allUrls = YtDlpEngine.extractAllUrls(_urlInput.value)
+        if (allUrls.isEmpty()) {
             _urlError.value = strings.invalidUrl
             return
         }
 
         val currentSettings = _settings.value
+        val fallbackLabel = when {
+            currentSettings.defaultMode == DownloadMode.AUDIO_MP3 -> "MP3 · ${currentSettings.audioBitrate.label}"
+            currentSettings.defaultQuality == QualityPreset.ULTRA_4K -> "4K"
+            currentSettings.defaultQuality == QualityPreset.COMPATIBLE_1080 -> "1080p"
+            currentSettings.defaultQuality == QualityPreset.BEST -> "Best"
+            else -> "720p"
+        }
+
+        // Batch multi-link mode (one URL per line)
+        if (allUrls.size > 1) {
+            val batchTasks = allUrls.map { link ->
+                DownloadTask(
+                    id = "task_${UUID.randomUUID()}",
+                    url = link,
+                    title = link,
+                    mode = currentSettings.defaultMode,
+                    quality = currentSettings.defaultQuality,
+                    qualityLabel = fallbackLabel,
+                    audioBitrate = currentSettings.audioBitrate,
+                    platform = YtDlpEngine.detectPlatform(link),
+                    includeSubtitles = currentSettings.includeSubtitles,
+                    status = TaskStatus.QUEUED,
+                    currentLine = strings.statusQueued
+                )
+            }
+            DownloadStateHolder.enqueueTasks(batchTasks)
+            repo.savePendingTasks(DownloadStateHolder.tasks.value)
+            DownloadService.processQueue(getApplication())
+            _bannerMessage.value = "${strings.batchAddedToastPrefix} ${allUrls.size}"
+            refreshDuplicateMatch(_urlInput.value)
+            onEnqueued()
+            return
+        }
+
+        val extracted = allUrls.first()
+        val rawStart = _clipStartInput.value.trim()
+        val rawEnd = _clipEndInput.value.trim()
+        val startSec = if (rawStart.isNotEmpty()) {
+            YtDlpEngine.parseTimecodeToSeconds(rawStart) ?: run {
+                _urlError.value = strings.invalidClipRangeError
+                return
+            }
+        } else null
+        val endSec = if (rawEnd.isNotEmpty()) {
+            YtDlpEngine.parseTimecodeToSeconds(rawEnd) ?: run {
+                _urlError.value = strings.invalidClipRangeError
+                return
+            }
+        } else null
+        if ((endSec != null && startSec != null && endSec <= startSec) ||
+            (endSec != null && startSec == null && endSec <= 0L)
+        ) {
+            _urlError.value = strings.invalidClipRangeError
+            return
+        }
+
+        val customName = YtDlpEngine.sanitizeCustomFileName(_customFileNameInput.value)
+        val clipBadge = if (startSec != null || endSec != null) {
+            val s = YtDlpEngine.formatDuration(startSec ?: 0L).ifEmpty { "00:00" }
+            val e = endSec?.let { YtDlpEngine.formatDuration(it) } ?: "end"
+            " · $s–$e"
+        } else ""
+
         val currentPreview = _preview.value?.takeIf { it.url == extracted }
         val chosenOption = currentPreview?.options?.firstOrNull { it.id == _selectedOptionId.value }
 
@@ -466,7 +656,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val photoTask = DownloadTask(
                 id = "task_${UUID.randomUUID()}",
                 url = extracted,
-                title = currentPreview.title,
+                title = customName ?: currentPreview.title,
                 thumbnailUrl = currentPreview.thumbnailUrl ?: currentPreview.photoUrls.firstOrNull(),
                 mode = DownloadMode.SINGLE_VIDEO,
                 quality = currentSettings.defaultQuality,
@@ -476,12 +666,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 platform = currentPreview.platform,
                 includeSubtitles = false,
                 directMediaUrls = currentPreview.photoUrls,
+                customFileName = customName,
                 status = TaskStatus.QUEUED,
                 currentLine = strings.statusQueued
             )
             DownloadStateHolder.enqueueTask(photoTask)
             repo.savePendingTasks(DownloadStateHolder.tasks.value)
             DownloadService.processQueue(getApplication())
+            _customFileNameInput.value = ""
+            _clipStartInput.value = ""
+            _clipEndInput.value = ""
+            refreshDuplicateMatch(_urlInput.value)
             _bannerMessage.value = strings.addedToQueue
             onEnqueued()
             return
@@ -493,7 +688,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             currentSettings.defaultMode
         }
 
-        val fallbackLabel = when {
+        val effectiveFallbackLabel = when {
             effectiveMode == DownloadMode.AUDIO_MP3 -> "MP3 · ${currentSettings.audioBitrate.label}"
             currentSettings.defaultQuality == QualityPreset.ULTRA_4K -> "4K"
             currentSettings.defaultQuality == QualityPreset.COMPATIBLE_1080 -> "1080p"
@@ -505,7 +700,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (_isExpandingPlaylist.value) return
             val cachedPl = YtDlpEngine.getCachedPlaylist(extracted)
             if (cachedPl != null && cachedPl.entries.isNotEmpty()) {
-                enqueuePlaylistSummary(cachedPl, currentSettings, fallbackLabel, strings)
+                enqueuePlaylistSummary(cachedPl, currentSettings, effectiveFallbackLabel, strings)
                 onEnqueued()
                 return
             }
@@ -518,17 +713,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }.getOrNull()
 
                     if (summary != null && summary.entries.isNotEmpty()) {
-                        enqueuePlaylistSummary(summary, currentSettings, fallbackLabel, strings)
+                        enqueuePlaylistSummary(summary, currentSettings, effectiveFallbackLabel, strings)
                     } else {
                         val fallbackTask = DownloadTask(
                             id = "task_${UUID.randomUUID()}",
                             url = extracted,
-                            title = currentPreview?.title ?: extracted,
+                            title = customName ?: currentPreview?.title ?: extracted,
                             thumbnailUrl = currentPreview?.thumbnailUrl,
                             mode = DownloadMode.PLAYLIST,
                             quality = currentSettings.defaultQuality,
                             customFormatSelector = chosenOption?.takeUnless { it.isAudioOnly }?.formatSelector,
-                            qualityLabel = chosenOption?.label ?: fallbackLabel,
+                            qualityLabel = (chosenOption?.label ?: effectiveFallbackLabel),
                             audioBitrate = currentSettings.audioBitrate,
                             durationSeconds = currentPreview?.durationSeconds ?: 0L,
                             platform = YtDlpEngine.detectPlatform(extracted),
@@ -542,6 +737,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         DownloadService.processQueue(getApplication())
                         _bannerMessage.value = strings.addedToQueue
                     }
+                    refreshDuplicateMatch(_urlInput.value)
                     onEnqueued()
                 } finally {
                     _isExpandingPlaylist.value = false
@@ -553,17 +749,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val task = DownloadTask(
             id = "task_${UUID.randomUUID()}",
             url = extracted,
-            title = currentPreview?.title ?: extracted,
+            title = customName ?: currentPreview?.title ?: extracted,
             thumbnailUrl = currentPreview?.thumbnailUrl,
             mode = effectiveMode,
             quality = currentSettings.defaultQuality,
             customFormatSelector = chosenOption?.takeUnless { it.isAudioOnly }?.formatSelector,
-            qualityLabel = chosenOption?.label ?: fallbackLabel,
+            qualityLabel = (chosenOption?.label ?: effectiveFallbackLabel) + clipBadge,
             audioBitrate = currentSettings.audioBitrate,
             durationSeconds = currentPreview?.durationSeconds ?: 0L,
             platform = YtDlpEngine.detectPlatform(extracted),
             includeSubtitles = currentSettings.includeSubtitles,
             estimatedBytes = chosenOption?.estimatedBytes,
+            customFileName = customName,
+            clipStartSeconds = startSec,
+            clipEndSeconds = endSec,
             status = TaskStatus.QUEUED,
             currentLine = strings.statusQueued
         )
@@ -571,6 +770,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         DownloadStateHolder.enqueueTask(task)
         repo.savePendingTasks(DownloadStateHolder.tasks.value)
         DownloadService.processQueue(getApplication())
+        _customFileNameInput.value = ""
+        _clipStartInput.value = ""
+        _clipEndInput.value = ""
+        refreshDuplicateMatch(_urlInput.value)
         _bannerMessage.value = strings.addedToQueue
         onEnqueued()
     }
@@ -649,7 +852,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cancelTask(taskId: String) {
-        DownloadService.cancelTask(getApplication(), taskId)
+        removeQueueTask(taskId)
+    }
+
+    fun removeQueueTask(taskId: String) {
+        val task = DownloadStateHolder.tasks.value.firstOrNull { it.id == taskId }
+        if (task?.isRunning == true) {
+            DownloadService.cancelTask(getApplication(), taskId)
+        } else {
+            YtDlpEngine.cleanupTaskFiles(getApplication(), taskId)
+            DownloadStateHolder.removeTask(taskId)
+            repo.savePendingTasks(DownloadStateHolder.tasks.value)
+        }
+        refreshDuplicateMatch(_urlInput.value)
+    }
+
+    fun clearAllQueueTasks() {
+        val snapshot = DownloadStateHolder.tasks.value
+        val running = snapshot.filter { it.isRunning }
+        if (running.isNotEmpty()) {
+            DownloadService.pauseAll(getApplication())
+            running.forEach { DownloadService.cancelTask(getApplication(), it.id) }
+        }
+        snapshot.forEach { task ->
+            YtDlpEngine.cleanupTaskFiles(getApplication(), task.id)
+            DownloadStateHolder.removeTask(task.id)
+        }
+        repo.savePendingTasks(emptyList())
+        refreshDuplicateMatch(_urlInput.value)
     }
 
     fun clearCompletedTasks() {
@@ -660,6 +890,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.status == TaskStatus.COMPLETED || it.status == TaskStatus.CANCELLED
         }.forEach { DownloadStateHolder.removeTask(it.id) }
         repo.savePendingTasks(remaining)
+        refreshDuplicateMatch(_urlInput.value)
     }
 
     fun clearLogs() {
@@ -672,6 +903,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repo.saveHistory(updated)
             updated
         }
+        refreshDuplicateMatch(_urlInput.value)
+    }
+
+    fun clearAllHistory() {
+        _history.value = emptyList()
+        repo.saveHistory(emptyList())
+        refreshDuplicateMatch(_urlInput.value)
     }
 
     fun dismissBanner() {
@@ -941,6 +1179,74 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 st.copy(
                     isSavingAll = false,
                     savingIds = st.savingIds - pending.map { it.id }.toSet(),
+                    items = st.items.map { if (it.id in savedNow) it.copy(isSaved = true) else it }
+                )
+            }
+            _bannerMessage.value = if (savedCount > 0) {
+                "${strings.waSaveAllToastPrefix} $savedCount"
+            } else {
+                strings.waSaveFailedToast
+            }
+        }
+    }
+
+    fun toggleWhatsAppSelection(itemId: String) {
+        _whatsAppState.update { st ->
+            val next = if (itemId in st.selectedIds) st.selectedIds - itemId else st.selectedIds + itemId
+            st.copy(selectedIds = next)
+        }
+    }
+
+    fun selectAllVisibleWhatsApp() {
+        _whatsAppState.update { st ->
+            val visibleIds = st.visibleItems.map { it.id }.toSet()
+            val allSelected = visibleIds.isNotEmpty() && visibleIds.all { it in st.selectedIds }
+            st.copy(selectedIds = if (allSelected) emptySet() else visibleIds)
+        }
+    }
+
+    fun clearWhatsAppSelection() {
+        _whatsAppState.update { it.copy(selectedIds = emptySet()) }
+    }
+
+    fun saveSelectedWhatsAppStatuses() {
+        val currentState = _whatsAppState.value
+        if (currentState.isSavingAll) return
+        val selectedItems = currentState.items.filter { it.id in currentState.selectedIds && !it.isSaved }
+        if (selectedItems.isEmpty()) {
+            clearWhatsAppSelection()
+            return
+        }
+        val strings = stringsFor(_settings.value.language)
+        _whatsAppState.update {
+            it.copy(isSavingAll = true, savingIds = it.savingIds + selectedItems.map { s -> s.id })
+        }
+        viewModelScope.launch {
+            var savedCount = 0
+            val savedNow = mutableSetOf<String>()
+            val newEntries = mutableListOf<HistoryEntry>()
+            withContext(Dispatchers.IO) {
+                selectedItems.forEach { item ->
+                    runCatching {
+                        WhatsAppStatusStore.saveStatusToDevice(getApplication(), item, repo)
+                    }.onSuccess { entry ->
+                        savedCount++
+                        savedNow.add(item.id)
+                        newEntries.add(entry)
+                    }
+                }
+            }
+            if (newEntries.isNotEmpty()) {
+                _history.update { current ->
+                    val existingIds = current.map { it.id }.toSet()
+                    newEntries.filterNot { it.id in existingIds }.reversed() + current
+                }
+            }
+            _whatsAppState.update { st ->
+                st.copy(
+                    isSavingAll = false,
+                    savingIds = st.savingIds - selectedItems.map { it.id }.toSet(),
+                    selectedIds = emptySet(),
                     items = st.items.map { if (it.id in savedNow) it.copy(isSaved = true) else it }
                 )
             }

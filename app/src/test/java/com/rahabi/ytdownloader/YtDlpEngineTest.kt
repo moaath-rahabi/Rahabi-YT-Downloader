@@ -464,4 +464,66 @@ class YtDlpEngineTest {
         val withoutFlag = YtDlpEngine.buildMetadataRequestArgs(isYouTube = false)
         assertFalse(withoutFlag.any { it.first == "--ignore-no-formats-error" })
     }
+
+    @Test
+    fun extractAllUrls_parsesMultipleDedupesAndTrimsPunctuation() {
+        val raw = """
+            Check these:
+            https://youtu.be/abc123,
+            https://www.instagram.com/reel/XYZ789/?igsh=1
+            Duplicate: https://youtu.be/abc123.
+            شاهد أيضاً https://x.com/user/status/42»،
+        """.trimIndent()
+        val urls = YtDlpEngine.extractAllUrls(raw)
+        assertEquals(
+            listOf(
+                "https://youtu.be/abc123",
+                "https://www.instagram.com/reel/XYZ789/?igsh=1",
+                "https://x.com/user/status/42"
+            ),
+            urls
+        )
+        assertTrue(YtDlpEngine.extractAllUrls("no links here").isEmpty())
+    }
+
+    @Test
+    fun parseTimecodeAndDownloadSection_handleValidAndInvalidInputs() {
+        assertEquals(90L, YtDlpEngine.parseTimecodeToSeconds("90"))
+        assertEquals(90L, YtDlpEngine.parseTimecodeToSeconds("01:30"))
+        assertEquals(3725L, YtDlpEngine.parseTimecodeToSeconds("1:02:05"))
+        assertNull(YtDlpEngine.parseTimecodeToSeconds(""))
+        assertNull(YtDlpEngine.parseTimecodeToSeconds("01:60"))
+        assertNull(YtDlpEngine.parseTimecodeToSeconds("abc"))
+        assertNull(YtDlpEngine.parseTimecodeToSeconds("-5"))
+
+        assertEquals("*00:00:30-00:01:00", YtDlpEngine.buildDownloadSectionArg(30L, 60L))
+        assertEquals("*00:00:45-inf", YtDlpEngine.buildDownloadSectionArg(45L, null))
+        assertEquals("*00:00:00-00:00:30", YtDlpEngine.buildDownloadSectionArg(null, 30L))
+        assertNull(YtDlpEngine.buildDownloadSectionArg(null, null))
+        assertNull(YtDlpEngine.buildDownloadSectionArg(60L, 30L))
+        assertNull(YtDlpEngine.buildDownloadSectionArg(60L, 60L))
+    }
+
+    @Test
+    fun sanitizeCustomFileName_cleansIllegalCharsAndWhitespace() {
+        assertEquals("My Video 2026", YtDlpEngine.sanitizeCustomFileName("  My:Video/2026*?  "))
+        assertNull(YtDlpEngine.sanitizeCustomFileName("   "))
+        assertNull(YtDlpEngine.sanitizeCustomFileName(null))
+        assertNull(YtDlpEngine.sanitizeCustomFileName("///:***"))
+    }
+
+    @Test
+    fun buildRequestArgs_supportsDownloadSectionsAndSponsorBlock() {
+        val args = YtDlpEngine.buildRequestArgs(
+            outputTemplate = "/tmp/clip.%(ext)s",
+            mode = DownloadMode.SINGLE_VIDEO,
+            quality = QualityPreset.COMPATIBLE_1080,
+            includeSubtitles = false,
+            downloadSection = "*00:00:30-00:01:00",
+            sponsorBlock = true
+        )
+        assertTrue(args.any { it.first == "--download-sections" && it.second == "*00:00:30-00:01:00" })
+        assertTrue(args.any { it.first == "--force-keyframes-at-cuts" })
+        assertTrue(args.any { it.first == "--sponsorblock-remove" && it.second == "sponsor,selfpromo,interaction" })
+    }
 }

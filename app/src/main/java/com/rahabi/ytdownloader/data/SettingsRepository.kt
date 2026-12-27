@@ -43,6 +43,7 @@ class SettingsRepository(context: Context) {
         val autoCheckAppUpdates = prefs.getBoolean(KEY_AUTO_CHECK_APP_UPDATES, true)
         val wifiOnly = prefs.getBoolean(KEY_WIFI_ONLY, false)
         val clipboardAuto = prefs.getBoolean(KEY_CLIPBOARD_AUTO, true)
+        val sponsorBlock = prefs.getBoolean(KEY_SPONSOR_BLOCK, false)
         return AppSettings(
             defaultMode = mode,
             defaultQuality = quality,
@@ -55,7 +56,8 @@ class SettingsRepository(context: Context) {
             autoUpdateEngine = autoUpdateEngine,
             autoCheckAppUpdates = autoCheckAppUpdates,
             wifiOnlyDownloads = wifiOnly,
-            clipboardAutoDetect = clipboardAuto
+            clipboardAutoDetect = clipboardAuto,
+            sponsorBlockEnabled = sponsorBlock
         )
     }
 
@@ -73,6 +75,7 @@ class SettingsRepository(context: Context) {
             .putBoolean(KEY_AUTO_CHECK_APP_UPDATES, settings.autoCheckAppUpdates)
             .putBoolean(KEY_WIFI_ONLY, settings.wifiOnlyDownloads)
             .putBoolean(KEY_CLIPBOARD_AUTO, settings.clipboardAutoDetect)
+            .putBoolean(KEY_SPONSOR_BLOCK, settings.sponsorBlockEnabled)
             .apply()
     }
 
@@ -88,6 +91,8 @@ class SettingsRepository(context: Context) {
     fun isAutoUpdateEngineEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_UPDATE_ENGINE, true)
 
     fun isAutoCheckAppUpdatesEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_CHECK_APP_UPDATES, true)
+
+    fun isSponsorBlockEnabled(): Boolean = prefs.getBoolean(KEY_SPONSOR_BLOCK, false)
 
     fun saveAccountUserAgent(platform: SocialAccountPlatform, userAgent: String?) {
         prefs.edit().apply {
@@ -207,7 +212,8 @@ class SettingsRepository(context: Context) {
                             thumbnailUrl = o.optString("thumbnailUrl").takeIf { it.isNotBlank() },
                             qualityLabel = o.optString("qualityLabel", ""),
                             fileSizeBytes = o.optLong("fileSizeBytes", 0L),
-                            durationSeconds = o.optLong("durationSeconds", 0L)
+                            durationSeconds = o.optLong("durationSeconds", 0L),
+                            sourceUrl = o.optString("sourceUrl").takeIf { it.isNotBlank() }
                         )
                     )
                 }
@@ -240,6 +246,7 @@ class SettingsRepository(context: Context) {
                         put("qualityLabel", entry.qualityLabel)
                         put("fileSizeBytes", entry.fileSizeBytes)
                         put("durationSeconds", entry.durationSeconds)
+                        put("sourceUrl", entry.sourceUrl ?: "")
                     }
                 )
             }
@@ -310,6 +317,9 @@ class SettingsRepository(context: Context) {
                             savedUriString = o.optString("savedUriString").takeIf { it.isNotBlank() },
                             savedMimeType = o.optString("savedMimeType").takeIf { it.isNotBlank() },
                             directMediaUrls = directUrls,
+                            customFileName = o.optString("customFileName").takeIf { it.isNotBlank() },
+                            clipStartSeconds = o.optLong("clipStartSeconds", -1L).takeIf { it >= 0L },
+                            clipEndSeconds = o.optLong("clipEndSeconds", -1L).takeIf { it >= 0L },
                             createdAt = o.optLong("createdAt", System.currentTimeMillis())
                         )
                     )
@@ -350,6 +360,9 @@ class SettingsRepository(context: Context) {
                     if (task.directMediaUrls.isNotEmpty()) {
                         put("directMediaUrls", JSONArray(task.directMediaUrls))
                     }
+                    put("customFileName", task.customFileName ?: "")
+                    put("clipStartSeconds", task.clipStartSeconds ?: -1L)
+                    put("clipEndSeconds", task.clipEndSeconds ?: -1L)
                     put("createdAt", task.createdAt)
                 }
             )
@@ -371,6 +384,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_AUTO_CHECK_APP_UPDATES = "auto_check_app_updates"
         private const val KEY_WIFI_ONLY = "wifi_only_downloads"
         private const val KEY_CLIPBOARD_AUTO = "clipboard_auto_detect"
+        private const val KEY_SPONSOR_BLOCK = "sponsor_block_enabled"
         private const val KEY_ACCOUNT_COUNT_PREFIX = "linked_cookie_count_"
         private const val KEY_ACCOUNT_TIME_PREFIX = "linked_cookie_time_"
         private const val KEY_ACCOUNT_UA_PREFIX = "linked_account_ua_"

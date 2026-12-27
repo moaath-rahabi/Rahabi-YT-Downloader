@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
+import com.rahabi.ytdownloader.data.SettingsRepository
 import com.rahabi.ytdownloader.model.AudioBitrate
 import com.rahabi.ytdownloader.model.DownloadMode
 import com.rahabi.ytdownloader.model.DownloadTask
@@ -168,6 +169,65 @@ object YtDlpEngine {
     fun extractFirstUrl(text: String): String? {
         val match = urlRegex.find(text.trim()) ?: return null
         return match.value.trimEnd('.', ',', ';', ')', ']', '،', '؛', '»', '"', '\'')
+    }
+
+    fun extractAllUrls(rawText: String): List<String> =
+        urlRegex.findAll(rawText.trim())
+            .map { it.value.trimEnd('.', ',', ';', ')', ']', '،', '؛', '»', '"', '\'') }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .toList()
+
+    fun parseTimecodeToSeconds(raw: String?): Long? {
+        val clean = raw?.trim().orEmpty()
+        if (clean.isEmpty()) return null
+        val parts = clean.split(':')
+        if (parts.size > 3 || parts.any { it.isEmpty() || !it.all(Char::isDigit) }) return null
+        val nums = parts.map { it.toLongOrNull() ?: return null }
+        if (nums.any { it < 0L }) return null
+        return when (nums.size) {
+            1 -> nums[0]
+            2 -> {
+                val (m, s) = nums
+                if (s >= 60L) return null
+                m * 60L + s
+            }
+            3 -> {
+                val (h, m, s) = nums
+                if (m >= 60L || s >= 60L) return null
+                h * 3600L + m * 60L + s
+            }
+            else -> null
+        }
+    }
+
+    fun formatTimecode(seconds: Long): String {
+        val safe = seconds.coerceAtLeast(0L)
+        val h = safe / 3600L
+        val m = (safe % 3600L) / 60L
+        val s = safe % 60L
+        return String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
+    }
+
+    fun buildDownloadSectionArg(startSec: Long?, endSec: Long?): String? {
+        if (startSec == null && endSec == null) return null
+        if (startSec != null && startSec < 0L) return null
+        if (endSec != null && endSec <= 0L) return null
+        if (startSec != null && endSec != null && endSec <= startSec) return null
+        val startStr = formatTimecode(startSec ?: 0L)
+        val endStr = endSec?.let(::formatTimecode) ?: "inf"
+        return "*$startStr-$endStr"
+    }
+
+    fun sanitizeCustomFileName(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val cleaned = raw.trim()
+            .replace(Regex("""[\\/:*?"<>|\r\n\t]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .take(80)
+            .trimEnd('.')
+        return cleaned.takeIf { it.isNotBlank() }
     }
 
     fun formatBytes(bytes: Long?): String {
@@ -863,7 +923,9 @@ object YtDlpEngine {
         audioBitrate: AudioBitrate = AudioBitrate.KBPS_320,
         cookiesFilePath: String? = null,
         extractorArgs: String? = null,
-        userAgent: String? = null
+        userAgent: String? = null,
+        downloadSection: String? = null,
+        sponsorBlock: Boolean = false
     ): List<Pair<String, String?>> {
         val args = mutableListOf<Pair<String, String?>>(
             "--no-mtime" to null,
@@ -883,6 +945,13 @@ object YtDlpEngine {
         }
         if (!cookiesFilePath.isNullOrBlank()) {
             args += "--cookies" to cookiesFilePath
+        }
+        if (!downloadSection.isNullOrBlank()) {
+            args += "--download-sections" to downloadSection
+            args += "--force-keyframes-at-cuts" to null
+        }
+        if (sponsorBlock) {
+            args += "--sponsorblock-remove" to "sponsor,selfpromo,interaction"
         }
 
         if (mode == DownloadMode.AUDIO_MP3) {
@@ -996,6 +1065,9 @@ object YtDlpEngine {
         onProgress: (progress: Float, etaSeconds: Long, line: String) -> Unit
     ) {
         val request = YoutubeDLRequest(task.url)
+        val sectionArg = buildDownloadSectionArg(task.clipStartSeconds, task.clipEndSeconds)
+        val useSponsorBlock = detectPlatform(task.url) == MediaPlatform.YOUTUBE &&
+            SettingsRepository(context).isSponsorBlockEnabled()
         buildRequestArgs(
             outputTemplate = outputTemplate,
             mode = task.mode,
@@ -1006,7 +1078,9 @@ object YtDlpEngine {
             audioBitrate = task.audioBitrate,
             cookiesFilePath = cookiesFilePath,
             extractorArgs = extractorArgs,
-            userAgent = userAgent
+            userAgent = userAgent,
+            downloadSection = sectionArg,
+            sponsorBlock = useSponsorBlock
         ).forEach { (flag, value) ->
             if (value == null) request.addOption(flag) else request.addOption(flag, value)
         }
@@ -1046,7 +1120,8 @@ object YtDlpEngine {
                 .entries.joinToString("; ") { "${it.key}=${it.value}" }
         } else ""
 
-        val safeBase = task.title
+        val rawBase = sanitizeCustomFileName(task.customFileName) ?: task.title
+        val safeBase = rawBase
             .replace(Regex("""[^\p{L}\p{N}_\- ]"""), "")
             .trim()
             .replace(Regex("""\s+"""), "_")
@@ -1136,7 +1211,12 @@ object YtDlpEngine {
 
         ensureInitialized(context)
 
-        val outputTemplate = "${stagingDir.absolutePath}/%(title).120B.%(ext)s"
+        val cleanName = sanitizeCustomFileName(task.customFileName)
+        val outputTemplate = if (cleanName != null && task.mode != DownloadMode.PLAYLIST) {
+            "${stagingDir.absolutePath}/$cleanName.%(ext)s"
+        } else {
+            "${stagingDir.absolutePath}/%(title).120B.%(ext)s"
+        }
         val archivePath = if (task.mode == DownloadMode.PLAYLIST) {
             File(stagingDir, "downloaded_archive.txt").absolutePath
         } else {
@@ -1299,6 +1379,56 @@ object YtDlpEngine {
         }
         val after = calculateCacheSizeBytes(context)
         return (before - after).coerceAtLeast(0L)
+    }
+
+    suspend fun downloadThumbnailToGallery(
+        context: Context,
+        thumbnailUrl: String,
+        title: String
+    ): SavedMediaResult = withContext(Dispatchers.IO) {
+        val safeBase = (sanitizeCustomFileName(title) ?: "Thumbnail")
+            .replace(Regex("""[^\p{L}\p{N}_\- ]"""), "")
+            .trim()
+            .replace(Regex("""\s+"""), "_")
+            .take(45)
+            .ifBlank { "Thumbnail" }
+        val stamp = System.currentTimeMillis() % 100000L
+        val conn = (URL(thumbnailUrl).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            connectTimeout = 12000
+            readTimeout = 20000
+            requestMethod = "GET"
+            setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+            )
+        }
+        val tempFile: File
+        try {
+            if (conn.responseCode !in 200..299) {
+                throw IllegalStateException("HTTP ${conn.responseCode}")
+            }
+            val ct = conn.contentType?.lowercase(Locale.US).orEmpty()
+            val ext = when {
+                ct.contains("png") || thumbnailUrl.contains(".png", ignoreCase = true) -> "png"
+                ct.contains("webp") || thumbnailUrl.contains(".webp", ignoreCase = true) -> "webp"
+                else -> "jpg"
+            }
+            tempFile = File(context.cacheDir, "${safeBase}_thumb_${stamp}.$ext")
+            conn.inputStream.use { input ->
+                FileOutputStream(tempFile).use { out ->
+                    input.copyTo(out)
+                    out.flush()
+                }
+            }
+        } finally {
+            conn.disconnect()
+        }
+        try {
+            publishToPublicDownloads(context, tempFile)
+        } finally {
+            runCatching { tempFile.delete() }
+        }
     }
 
     private fun publishToPublicDownloads(context: Context, sourceFile: File): SavedMediaResult {
