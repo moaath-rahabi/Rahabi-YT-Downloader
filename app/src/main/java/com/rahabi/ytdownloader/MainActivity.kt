@@ -9,9 +9,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.rahabi.ytdownloader.model.ThemeMode
 import com.rahabi.ytdownloader.service.DownloadService
 import com.rahabi.ytdownloader.ui.MainScreen
 import com.rahabi.ytdownloader.ui.MainViewModel
@@ -32,7 +34,12 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
-            RahabiYtTheme(darkTheme = settings.darkTheme) {
+            val isDark = when (settings.themeMode) {
+                ThemeMode.DARK -> true
+                ThemeMode.LIGHT -> false
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+            }
+            RahabiYtTheme(darkTheme = isDark) {
                 MainScreen(viewModel = viewModel)
             }
         }

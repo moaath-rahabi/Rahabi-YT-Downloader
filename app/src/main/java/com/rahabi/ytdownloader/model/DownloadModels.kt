@@ -19,6 +19,41 @@ enum class AudioBitrate(val kbps: Int, val ytDlpArg: String, val label: String) 
     KBPS_128(128, "128K", "128kbps")
 }
 
+enum class AudioFormat(val ytDlpArg: String, val ext: String, val label: String) {
+    MP3("mp3", "mp3", "MP3"),
+    M4A("m4a", "m4a", "M4A"),
+    OPUS("opus", "opus", "Opus"),
+    FLAC("flac", "flac", "FLAC")
+}
+
+enum class ThemeMode {
+    DARK,
+    LIGHT,
+    SYSTEM
+}
+
+enum class SubtitleLanguageMode(val ytDlpLangs: String) {
+    AR_EN("ar,en"),
+    AR("ar"),
+    EN("en"),
+    ALL("all")
+}
+
+enum class SpeedLimitOption(val ytDlpArg: String?, val label: String) {
+    UNLIMITED(null, "∞"),
+    MB_1("1M", "1 MB/s"),
+    MB_2("2M", "2 MB/s"),
+    MB_5("5M", "5 MB/s"),
+    MB_10("10M", "10 MB/s")
+}
+
+enum class FilenameTemplate(val ytDlpTemplate: String) {
+    TITLE("%(title).120B"),
+    UPLOADER_TITLE("%(uploader).40B - %(title).80B"),
+    TITLE_QUALITY("%(title).95B [%(resolution)s]"),
+    DATE_TITLE("%(upload_date)s_%(title).95B")
+}
+
 enum class YtDlpChannel {
     NIGHTLY,
     STABLE
@@ -203,6 +238,11 @@ data class DownloadTask(
     val customFileName: String? = null,
     val clipStartSeconds: Long? = null,
     val clipEndSeconds: Long? = null,
+    val audioFormat: AudioFormat = AudioFormat.MP3,
+    val splitByChapters: Boolean = false,
+    val subtitlesOnly: Boolean = false,
+    val subtitleLangMode: SubtitleLanguageMode = SubtitleLanguageMode.AR_EN,
+    val autoRetryCount: Int = 0,
     val createdAt: Long = System.currentTimeMillis()
 ) {
     val isRunning: Boolean
@@ -215,16 +255,24 @@ data class AppSettings(
     val defaultMode: DownloadMode = DownloadMode.SINGLE_VIDEO,
     val defaultQuality: QualityPreset = QualityPreset.COMPATIBLE_1080,
     val audioBitrate: AudioBitrate = AudioBitrate.KBPS_320,
+    val audioFormat: AudioFormat = AudioFormat.MP3,
     val includeSubtitles: Boolean = false,
+    val subtitleLangMode: SubtitleLanguageMode = SubtitleLanguageMode.AR_EN,
     val language: AppLanguage = AppLanguage.AR,
     val darkTheme: Boolean = true,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val useCookies: Boolean = true,
     val ytDlpChannel: YtDlpChannel = YtDlpChannel.NIGHTLY,
     val autoUpdateEngine: Boolean = true,
     val autoCheckAppUpdates: Boolean = true,
     val wifiOnlyDownloads: Boolean = false,
     val clipboardAutoDetect: Boolean = true,
-    val sponsorBlockEnabled: Boolean = false
+    val sponsorBlockEnabled: Boolean = false,
+    val speedLimit: SpeedLimitOption = SpeedLimitOption.UNLIMITED,
+    val filenameTemplate: FilenameTemplate = FilenameTemplate.TITLE,
+    val autoRetryOnReconnect: Boolean = true,
+    val customSaveTreeUri: String? = null,
+    val waAutoSaveStatuses: Boolean = false
 )
 
 data class HistoryEntry(

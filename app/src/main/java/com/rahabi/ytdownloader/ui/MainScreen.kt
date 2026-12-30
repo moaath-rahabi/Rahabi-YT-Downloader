@@ -20,6 +20,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,7 +47,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
@@ -71,10 +75,11 @@ import androidx.compose.material.icons.filled.Queue
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.SystemUpdateAlt
-import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -83,6 +88,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -91,6 +98,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -134,6 +143,7 @@ import com.rahabi.ytdownloader.engine.YtDlpEngine
 import com.rahabi.ytdownloader.model.AppLanguage
 import com.rahabi.ytdownloader.model.AppSettings
 import com.rahabi.ytdownloader.model.AudioBitrate
+import com.rahabi.ytdownloader.model.AudioFormat
 import com.rahabi.ytdownloader.model.DownloadMode
 import com.rahabi.ytdownloader.model.DownloadTask
 import com.rahabi.ytdownloader.model.HistoryEntry
@@ -145,7 +155,11 @@ import com.rahabi.ytdownloader.model.QualityOption
 import com.rahabi.ytdownloader.model.QualityPreset
 import com.rahabi.ytdownloader.model.SocialAccountPlatform
 import com.rahabi.ytdownloader.model.TaskStatus
+import com.rahabi.ytdownloader.model.ThemeMode
 import com.rahabi.ytdownloader.model.VideoPreview
+import com.rahabi.ytdownloader.model.WhatsAppStatusItem
+import com.rahabi.ytdownloader.service.MiniAudioPlayer
+import com.rahabi.ytdownloader.service.MiniPlayerState
 import com.rahabi.ytdownloader.ui.components.CircularIconAction
 import com.rahabi.ytdownloader.ui.components.EmeraldGradientButton
 import com.rahabi.ytdownloader.ui.components.EmeraldProgressBar
@@ -170,6 +184,11 @@ fun MainScreen(viewModel: MainViewModel) {
     val clipEndInput by viewModel.clipEndInput.collectAsStateWithLifecycle()
     val duplicateMatch by viewModel.duplicateMatch.collectAsStateWithLifecycle()
     val isSavingThumbnail by viewModel.isSavingThumbnail.collectAsStateWithLifecycle()
+    val splitByChapters by viewModel.splitByChapters.collectAsStateWithLifecycle()
+    val subtitlesOnly by viewModel.subtitlesOnly.collectAsStateWithLifecycle()
+    val isProcessingLocalTool by viewModel.isProcessingLocalTool.collectAsStateWithLifecycle()
+    val localToolMessage by viewModel.localToolMessage.collectAsStateWithLifecycle()
+    val miniPlayerState by MiniAudioPlayer.state.collectAsStateWithLifecycle()
     val preview by viewModel.preview.collectAsStateWithLifecycle()
     val selectedOptionId by viewModel.selectedOptionId.collectAsStateWithLifecycle()
     val isLoadingPreview by viewModel.isLoadingPreview.collectAsStateWithLifecycle()
@@ -179,7 +198,6 @@ fun MainScreen(viewModel: MainViewModel) {
     val selectedPlaylistIds by viewModel.selectedPlaylistIds.collectAsStateWithLifecycle()
     val previewError by viewModel.previewError.collectAsStateWithLifecycle()
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
-    val logs by viewModel.logs.collectAsStateWithLifecycle()
     val history by viewModel.history.collectAsStateWithLifecycle()
     val isUpdating by viewModel.isUpdatingEngine.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
@@ -188,8 +206,14 @@ fun MainScreen(viewModel: MainViewModel) {
     val linkedAccounts by viewModel.linkedAccounts.collectAsStateWithLifecycle()
     val whatsAppState by viewModel.whatsAppState.collectAsStateWithLifecycle()
 
+    val context = LocalContext.current
     val colors = MaterialTheme.rahabiColors
     val strings = remember(settings.language) { stringsFor(settings.language) }
+    val resolvedDark = when (settings.themeMode) {
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+    }
     val layoutDirection = if (settings.language == AppLanguage.AR) LayoutDirection.Rtl else LayoutDirection.Ltr
     val config = LocalConfiguration.current
     val isCompactHeight = config.screenHeightDp < 700
@@ -198,9 +222,13 @@ fun MainScreen(viewModel: MainViewModel) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showPlaylistSheet by remember { mutableStateOf(false) }
     var showAboutScreen by remember { mutableStateOf(false) }
+    var showLocalToolsDialog by remember { mutableStateOf(false) }
     var activeLoginPlatform by remember { mutableStateOf<SocialAccountPlatform?>(null) }
+    var activeStatusPreview by remember { mutableStateOf<WhatsAppStatusItem?>(null) }
+    var activeVideoList by remember { mutableStateOf<List<HistoryEntry>>(emptyList()) }
+    var activeVideoIndex by remember { mutableIntStateOf(-1) }
 
-    BackHandler(enabled = showAboutScreen && activeLoginPlatform == null) {
+    BackHandler(enabled = showAboutScreen && activeLoginPlatform == null && activeStatusPreview == null && activeVideoIndex < 0) {
         showAboutScreen = false
     }
 
@@ -233,6 +261,7 @@ fun MainScreen(viewModel: MainViewModel) {
     }
 
     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
+        Box(modifier = Modifier.fillMaxSize()) {
         val loginPlatform = activeLoginPlatform
         if (loginPlatform != null) {
             SocialLoginScreen(
@@ -261,6 +290,18 @@ fun MainScreen(viewModel: MainViewModel) {
                 onToggleWifiOnly = viewModel::setWifiOnlyDownloads,
                 onToggleClipboardAutoDetect = viewModel::setClipboardAutoDetect,
                 onToggleSponsorBlock = viewModel::setSponsorBlockEnabled,
+                onSelectThemeMode = viewModel::setThemeMode,
+                onSelectAudioFormat = viewModel::setAudioFormat,
+                onSelectSubtitleLangMode = viewModel::setSubtitleLangMode,
+                onSelectSpeedLimit = viewModel::setSpeedLimit,
+                onSelectFilenameTemplate = viewModel::setFilenameTemplate,
+                onToggleAutoRetry = viewModel::setAutoRetryOnReconnect,
+                onToggleWaAutoSave = viewModel::setWaAutoSaveStatuses,
+                onPickCustomFolder = viewModel::setCustomSaveFolder,
+                onResetCustomFolder = viewModel::clearCustomSaveFolder,
+                onExportBackup = viewModel::exportBackup,
+                onImportBackup = viewModel::importBackup,
+                onOpenLocalTools = { showLocalToolsDialog = true },
                 onClearCache = viewModel::clearAppCache,
                 onToggleUseCookies = viewModel::setUseCookies,
                 onConnectAccount = { activeLoginPlatform = it },
@@ -273,32 +314,54 @@ fun MainScreen(viewModel: MainViewModel) {
                     RahabiTopBar(
                         title = strings.appTitle,
                         langLabel = strings.langToggle,
-                        darkTheme = settings.darkTheme,
+                        darkTheme = resolvedDark,
                         hasUpdateAvailable = updateState.availableUpdate != null,
                         aboutContentDesc = strings.aboutTitle,
                         horizontalPadding = horizontalPad,
                         compact = isCompactHeight,
                         onToggleLang = viewModel::toggleLanguage,
-                        onToggleTheme = viewModel::toggleTheme,
+                        onToggleTheme = { viewModel.toggleTheme(resolvedDark) },
                         onOpenAbout = { showAboutScreen = true }
                     )
                 },
                 bottomBar = {
-                    FloatingGlassBottomBar(
-                        selectedTab = selectedTab,
-                        labels = listOf(
-                            strings.navDownload,
-                            strings.navStatus,
-                            strings.navQueue,
-                            strings.navLibrary
-                        ),
-                        statusCount = whatsAppState.items.count { !it.isSaved },
-                        activeQueueCount = activeQueueCount,
-                        hasFailedTasks = hasFailedTasks,
-                        libraryCount = history.size,
-                        compact = isCompactHeight,
-                        onSelectTab = { selectedTab = it }
-                    )
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        AnimatedVisibility(
+                            visible = miniPlayerState.currentItem != null,
+                            enter = fadeIn(tween(180)),
+                            exit = fadeOut(tween(150))
+                        ) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                MiniAudioPlayerBar(
+                                    state = miniPlayerState,
+                                    horizontalPad = horizontalPad,
+                                    onTogglePlayPause = MiniAudioPlayer::togglePlayPause,
+                                    onPrevious = { MiniAudioPlayer.playPrevious(context) },
+                                    onNext = { MiniAudioPlayer.playNext(context) },
+                                    onSeekTo = MiniAudioPlayer::seekTo,
+                                    onClose = MiniAudioPlayer::stop
+                                )
+                            }
+                        }
+                        FloatingGlassBottomBar(
+                            selectedTab = selectedTab,
+                            labels = listOf(
+                                strings.navDownload,
+                                strings.navStatus,
+                                strings.navQueue,
+                                strings.navLibrary
+                            ),
+                            statusCount = whatsAppState.items.count { !it.isSaved },
+                            activeQueueCount = activeQueueCount,
+                            hasFailedTasks = hasFailedTasks,
+                            libraryCount = history.size,
+                            compact = isCompactHeight,
+                            onSelectTab = { selectedTab = it }
+                        )
+                    }
                 }
             ) { innerPadding ->
                 val bottomContentPadding = innerPadding.calculateBottomPadding() + 14.dp
@@ -433,6 +496,12 @@ fun MainScreen(viewModel: MainViewModel) {
                                     onModeChange = viewModel::setMode,
                                     onQualityChange = viewModel::setQuality,
                                     onAudioBitrateChange = viewModel::setAudioBitrate,
+                                    onAudioFormatChange = viewModel::setAudioFormat,
+                                    splitByChapters = splitByChapters,
+                                    subtitlesOnly = subtitlesOnly,
+                                    onSplitByChaptersChange = viewModel::setSplitByChapters,
+                                    onSubtitlesOnlyChange = viewModel::setSubtitlesOnly,
+                                    onOpenLocalTools = { showLocalToolsDialog = true },
                                     onSubtitlesChange = viewModel::setIncludeSubtitles,
                                     onEnqueue = {
                                         viewModel.enqueueDownload {
@@ -455,13 +524,13 @@ fun MainScreen(viewModel: MainViewModel) {
                                     onToggleSelect = viewModel::toggleWhatsAppSelection,
                                     onSelectAllVisible = viewModel::selectAllVisibleWhatsApp,
                                     onClearSelection = viewModel::clearWhatsAppSelection,
-                                    onSaveSelected = viewModel::saveSelectedWhatsAppStatuses
+                                    onSaveSelected = viewModel::saveSelectedWhatsAppStatuses,
+                                    onPreviewStatus = { activeStatusPreview = it }
                                 )
 
                                 2 -> QueueTabContent(
                                     strings = strings,
                                     tasks = tasks,
-                                    logs = logs,
                                     horizontalPad = horizontalPad,
                                     bottomContentPadding = bottomContentPadding,
                                     onPause = viewModel::pauseTask,
@@ -471,7 +540,6 @@ fun MainScreen(viewModel: MainViewModel) {
                                     onResumeRemaining = viewModel::resumeRemainingTasks,
                                     onClearCompleted = viewModel::clearCompletedTasks,
                                     onClearAll = viewModel::clearAllQueueTasks,
-                                    onClearLogs = viewModel::clearLogs,
                                     onShowToast = viewModel::showBannerMessage,
                                     onGoToDownload = { selectedTab = 0 }
                                 )
@@ -483,6 +551,10 @@ fun MainScreen(viewModel: MainViewModel) {
                                     bottomContentPadding = bottomContentPadding,
                                     onRemove = viewModel::removeHistoryItem,
                                     onClearAll = viewModel::clearAllHistory,
+                                    onOpenVideoPlayer = { list, idx ->
+                                        activeVideoList = list
+                                        activeVideoIndex = idx
+                                    },
                                     onShowToast = viewModel::showBannerMessage,
                                     onGoToDownload = { selectedTab = 0 }
                                 )
@@ -516,6 +588,69 @@ fun MainScreen(viewModel: MainViewModel) {
                 onRefreshPermission = viewModel::refreshInstallPermissionState,
                 onDismiss = viewModel::dismissUpdateDialog
             )
+        }
+
+        if (showLocalToolsDialog) {
+            LocalMediaToolsDialog(
+                strings = strings,
+                defaultAudioFormat = settings.audioFormat,
+                defaultAudioBitrate = settings.audioBitrate,
+                isProcessing = isProcessingLocalTool,
+                statusMessage = localToolMessage,
+                onRun = { uri, action, fmt, br, s, e, name ->
+                    viewModel.runLocalMediaTool(
+                        sourceUri = uri,
+                        action = action,
+                        audioFormat = fmt,
+                        audioBitrate = br,
+                        startSec = s,
+                        endSec = e,
+                        customName = name,
+                        onDone = { showLocalToolsDialog = false }
+                    )
+                },
+                onDismiss = {
+                    viewModel.clearLocalToolMessage()
+                    showLocalToolsDialog = false
+                }
+            )
+        }
+
+        // True in-window fullscreen overlays hoisted above Scaffold so WindowInsets match exact screen bounds
+        activeStatusPreview?.let { previewItem ->
+            val syncedItem = whatsAppState.items.firstOrNull { it.id == previewItem.id } ?: previewItem
+            StatusPreviewOverlay(
+                item = syncedItem,
+                isSaving = syncedItem.id in whatsAppState.savingIds,
+                strings = strings,
+                onSave = { viewModel.saveWhatsAppStatus(syncedItem) },
+                onDismiss = { activeStatusPreview = null }
+            )
+        }
+
+        if (activeVideoIndex >= 0 && activeVideoIndex < activeVideoList.size) {
+            InAppVideoPlayerDialog(
+                videos = activeVideoList,
+                initialIndex = activeVideoIndex,
+                strings = strings,
+                onOpenExternally = { video ->
+                    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(Uri.parse(video.uriString), video.mimeType)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runCatching { context.startActivity(viewIntent) }
+                },
+                onShare = { video ->
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = video.mimeType
+                        putExtra(Intent.EXTRA_STREAM, Uri.parse(video.uriString))
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runCatching { context.startActivity(Intent.createChooser(shareIntent, video.title)) }
+                },
+                onDismiss = { activeVideoIndex = -1 }
+            )
+        }
         }
     }
 }
@@ -560,6 +695,12 @@ private fun DownloadTabContent(
     onModeChange: (DownloadMode) -> Unit,
     onQualityChange: (QualityPreset) -> Unit,
     onAudioBitrateChange: (AudioBitrate) -> Unit,
+    onAudioFormatChange: (AudioFormat) -> Unit,
+    splitByChapters: Boolean,
+    subtitlesOnly: Boolean,
+    onSplitByChaptersChange: (Boolean) -> Unit,
+    onSubtitlesOnlyChange: (Boolean) -> Unit,
+    onOpenLocalTools: () -> Unit,
     onSubtitlesChange: (Boolean) -> Unit,
     onEnqueue: () -> Unit
 ) {
@@ -1343,7 +1484,7 @@ private fun DownloadTabContent(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (isAudio) {
                         Text(
-                            text = strings.audioBitrateTitle,
+                            text = strings.audioFormatTitle,
                             style = MaterialTheme.typography.labelLarge,
                             color = colors.textMuted
                         )
@@ -1351,15 +1492,45 @@ private fun DownloadTabContent(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            AudioBitrate.entries.forEach { bitrate ->
+                            AudioFormat.entries.forEach { fmt ->
                                 EqualWidthQualityPill(
-                                    text = bitrate.label,
-                                    selected = settings.audioBitrate == bitrate,
-                                    onClick = { onAudioBitrateChange(bitrate) },
+                                    text = fmt.label,
+                                    selected = settings.audioFormat == fmt,
+                                    onClick = { onAudioFormatChange(fmt) },
                                     modifier = Modifier.weight(1f)
                                 )
                             }
                         }
+                        if (settings.audioFormat != AudioFormat.FLAC) {
+                            Text(
+                                text = strings.audioBitrateTitle,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.textMuted
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                AudioBitrate.entries.forEach { bitrate ->
+                                    EqualWidthQualityPill(
+                                        text = bitrate.label,
+                                        selected = settings.audioBitrate == bitrate,
+                                        onClick = { onAudioBitrateChange(bitrate) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                        FilterChip(
+                            selected = false,
+                            onClick = onOpenLocalTools,
+                            label = {
+                                Text(strings.localToolsButtonLabel, style = MaterialTheme.typography.labelSmall)
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Default.VideoFile, null, tint = colors.emerald, modifier = Modifier.size(15.dp))
+                            }
+                        )
                     } else {
                         Text(
                             text = strings.qualityTitle,
@@ -1449,6 +1620,52 @@ private fun DownloadTabContent(
                                     uncheckedTrackColor = colors.elevatedSurface,
                                     uncheckedBorderColor = colors.cardBorder
                                 )
+                            )
+                        }
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            FilterChip(
+                                selected = splitByChapters,
+                                onClick = { onSplitByChaptersChange(!splitByChapters) },
+                                label = {
+                                    Text(strings.splitChaptersLabel, style = MaterialTheme.typography.labelSmall)
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.AutoMirrored.Filled.ViewList, null, modifier = Modifier.size(15.dp))
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = colors.emeraldTint,
+                                    selectedLabelColor = colors.emerald,
+                                    selectedLeadingIconColor = colors.emerald
+                                )
+                            )
+                            FilterChip(
+                                selected = subtitlesOnly,
+                                onClick = { onSubtitlesOnlyChange(!subtitlesOnly) },
+                                label = {
+                                    Text(strings.subtitlesOnlyLabel, style = MaterialTheme.typography.labelSmall)
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Subtitles, null, modifier = Modifier.size(15.dp))
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = colors.emeraldTint,
+                                    selectedLabelColor = colors.emerald,
+                                    selectedLeadingIconColor = colors.emerald
+                                )
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = onOpenLocalTools,
+                                label = {
+                                    Text(strings.localToolsButtonLabel, style = MaterialTheme.typography.labelSmall)
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.VideoFile, null, tint = colors.emerald, modifier = Modifier.size(15.dp))
+                                }
                             )
                         }
                     }
@@ -1712,7 +1929,6 @@ private fun PlaylistPickerSheet(
 private fun QueueTabContent(
     strings: AppStrings,
     tasks: List<DownloadTask>,
-    logs: List<String>,
     horizontalPad: Dp,
     bottomContentPadding: Dp,
     onPause: (String) -> Unit,
@@ -1722,13 +1938,11 @@ private fun QueueTabContent(
     onResumeRemaining: () -> Unit,
     onClearCompleted: () -> Unit,
     onClearAll: () -> Unit,
-    onClearLogs: () -> Unit,
     onShowToast: (String) -> Unit,
     onGoToDownload: () -> Unit
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.rahabiColors
-    var logsExpanded by remember { mutableStateOf(false) }
     var filterTab by remember { mutableIntStateOf(0) }
     var showClearAllDialog by remember { mutableStateOf(false) }
 
@@ -1903,73 +2117,6 @@ private fun QueueTabContent(
                         onShowToast(strings.linkCopiedToast)
                     }
                 )
-            }
-        }
-
-        item(key = "queue_console") {
-            RahabiCard(contentPadding = 12.dp) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { logsExpanded = !logsExpanded },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Default.Terminal, null, tint = colors.emerald, modifier = Modifier.size(17.dp))
-                        Text(
-                            text = strings.liveLogs,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = colors.textPrimary
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (logsExpanded && logs.isNotEmpty()) {
-                            IconButton(
-                                onClick = {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    cm?.setPrimaryClip(ClipData.newPlainText("yt-dlp logs", logs.joinToString("\n")))
-                                },
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                Icon(Icons.Default.ContentCopy, strings.copyLogs, tint = colors.textMuted, modifier = Modifier.size(16.dp))
-                            }
-                            TextButton(onClick = onClearLogs, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                                Text(strings.clearLogs, color = colors.textMuted, style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                        Icon(
-                            imageVector = if (logsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = "Toggle logs",
-                            tint = colors.textMuted,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-
-                AnimatedVisibility(visible = logsExpanded) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 64.dp, max = 160.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(colors.background)
-                            .border(1.dp, colors.cardBorder, RoundedCornerShape(12.dp))
-                            .padding(10.dp)
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        Text(
-                            text = if (logs.isEmpty()) strings.logsEmpty else logs.joinToString("\n"),
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            lineHeight = 16.sp,
-                            color = colors.textMuted
-                        )
-                    }
-                }
             }
         }
     }
@@ -2226,6 +2373,7 @@ private fun LibraryTabContent(
     bottomContentPadding: Dp,
     onRemove: (String) -> Unit,
     onClearAll: () -> Unit,
+    onOpenVideoPlayer: (List<HistoryEntry>, Int) -> Unit,
     onShowToast: (String) -> Unit,
     onGoToDownload: () -> Unit
 ) {
@@ -2385,7 +2533,7 @@ private fun LibraryTabContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(Icons.Default.Sort, null, tint = colors.emerald, modifier = Modifier.size(15.dp))
+                            Icon(Icons.AutoMirrored.Filled.Sort, null, tint = colors.emerald, modifier = Modifier.size(15.dp))
                             Text(
                                 text = sortLabel,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -2451,16 +2599,41 @@ private fun LibraryTabContent(
             }
         } else {
             items(filtered, key = { it.id }) { item ->
+                val isAudioItem = item.mimeType.startsWith("audio/") || item.mode == DownloadMode.AUDIO_MP3
+                val isVideoItem = !isAudioItem && item.mimeType.startsWith("video/")
+                val openExternallyAction = {
+                    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(Uri.parse(item.uriString), item.mimeType)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runCatching { context.startActivity(viewIntent) }
+                    Unit
+                }
                 LibraryMediaCard(
                     strings = strings,
                     item = item,
                     onOpen = {
-                        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(Uri.parse(item.uriString), item.mimeType)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        when {
+                            isAudioItem -> {
+                                val audioQueue = filtered.filter {
+                                    it.mimeType.startsWith("audio/") || it.mode == DownloadMode.AUDIO_MP3
+                                }
+                                MiniAudioPlayer.play(context, item, audioQueue)
+                            }
+                            isVideoItem -> {
+                                val videoQueue = filtered.filter {
+                                    !(it.mimeType.startsWith("audio/") || it.mode == DownloadMode.AUDIO_MP3) &&
+                                        it.mimeType.startsWith("video/")
+                                }
+                                onOpenVideoPlayer(
+                                    videoQueue,
+                                    videoQueue.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+                                )
+                            }
+                            else -> openExternallyAction()
                         }
-                        runCatching { context.startActivity(viewIntent) }
                     },
+                    onOpenExternally = if (isAudioItem || isVideoItem) openExternallyAction else null,
                     onShare = {
                         val shareIntent = Intent(Intent.ACTION_SEND).apply {
                             type = item.mimeType
@@ -2524,6 +2697,7 @@ private fun LibraryMediaCard(
     strings: AppStrings,
     item: HistoryEntry,
     onOpen: () -> Unit,
+    onOpenExternally: (() -> Unit)? = null,
     onShare: () -> Unit,
     onOpenFolder: () -> Unit,
     onCopyLink: (() -> Unit)?,
@@ -2665,6 +2839,16 @@ private fun LibraryMediaCard(
                         onDismissRequest = { menuExpanded = false },
                         containerColor = colors.elevatedSurface
                     ) {
+                        if (onOpenExternally != null) {
+                            DropdownMenuItem(
+                                text = { Text(strings.openExternallyMenu, color = colors.textPrimary) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null, tint = colors.emerald) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onOpenExternally()
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text(strings.shareFile, color = colors.textPrimary) },
                             leadingIcon = { Icon(Icons.Default.Share, null, tint = colors.emerald) },
@@ -2701,6 +2885,196 @@ private fun LibraryMediaCard(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MiniAudioPlayerBar(
+    state: MiniPlayerState,
+    horizontalPad: Dp,
+    onTogglePlayPause: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onSeekTo: (Int) -> Unit,
+    onClose: () -> Unit
+) {
+    val item = state.currentItem ?: return
+    val colors = MaterialTheme.rahabiColors
+    val dur = state.durationMs.coerceAtLeast(1)
+    val pos = state.positionMs.coerceIn(0, dur)
+    val fraction = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 600.dp)
+            .padding(horizontal = horizontalPad, vertical = 6.dp),
+        shape = RoundedCornerShape(18.dp),
+        color = colors.elevatedSurface,
+        border = BorderStroke(1.dp, colors.emeraldBorder),
+        shadowElevation = 10.dp
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.emeraldTint)
+                        .border(1.dp, colors.emeraldBorder, RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!item.thumbnailUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = item.thumbnailUrl,
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.AudioFile,
+                            contentDescription = null,
+                            tint = colors.emerald,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val posText = YtDlpEngine.formatDuration((pos / 1000L).coerceAtLeast(0L)).ifEmpty { "0:00" }
+                    val durText = YtDlpEngine.formatDuration((state.durationMs / 1000L).coerceAtLeast(0L)).ifEmpty { "0:00" }
+                    val trackMeta = if (state.playlist.size > 1) {
+                        "$posText / $durText · ${state.currentIndex + 1}/${state.playlist.size}"
+                    } else {
+                        "$posText / $durText"
+                    }
+                    Text(
+                        text = state.error ?: trackMeta,
+                        style = TabularNumberStyle.copy(fontSize = 11.sp),
+                        color = if (state.error != null) colors.destructive else colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    IconButton(
+                        onClick = onPrevious,
+                        enabled = state.hasPrevious || state.positionMs > 0,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SkipPrevious,
+                            contentDescription = "Previous",
+                            tint = if (state.hasPrevious || state.positionMs > 0) {
+                                colors.textPrimary
+                            } else {
+                                colors.textMuted.copy(alpha = 0.35f)
+                            },
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    CircularIconAction(
+                        icon = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (state.isPlaying) "Pause" else "Play",
+                        tint = colors.onEmerald,
+                        containerColor = colors.emerald,
+                        borderColor = colors.emerald,
+                        size = 36.dp,
+                        iconSize = 20.dp,
+                        onClick = onTogglePlayPause
+                    )
+                    IconButton(
+                        onClick = onNext,
+                        enabled = state.hasNext,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SkipNext,
+                            contentDescription = "Next",
+                            tint = if (state.hasNext) {
+                                colors.textPrimary
+                            } else {
+                                colors.textMuted.copy(alpha = 0.35f)
+                            },
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close",
+                            tint = colors.textMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            if (state.durationMs > 0) {
+                Slider(
+                    value = fraction,
+                    onValueChange = { f -> onSeekTo((f * dur).toInt()) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(22.dp),
+                    thumb = {
+                        Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .clip(CircleShape)
+                                .background(colors.emerald)
+                        )
+                    },
+                    track = { sliderState ->
+                        val range = sliderState.valueRange.endInclusive - sliderState.valueRange.start
+                        val frac = if (range > 0f) {
+                            ((sliderState.value - sliderState.valueRange.start) / range).coerceIn(0f, 1f)
+                        } else 0f
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(colors.trackBg)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(frac)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(colors.emerald)
+                            )
+                        }
+                    }
+                )
             }
         }
     }

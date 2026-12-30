@@ -8,7 +8,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
@@ -72,10 +74,74 @@ class DownloadService : Service() {
 
     private var lastNotifUpdateMs = 0L
     private var lastAppUpdateNotifMs = 0L
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     override fun onCreate() {
         super.onCreate()
         repo = SettingsRepository(applicationContext)
+        registerNetworkRetryCallback()
+    }
+
+    private fun registerNetworkRetryCallback() {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                serviceScope.launch {
+                    handleNetworkReconnected()
+                }
+            }
+        }
+        networkCallback = callback
+        runCatching {
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            cm.registerNetworkCallback(request, callback)
+        }
+    }
+
+    private fun unregisterNetworkRetryCallback() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        runCatching {
+            getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb)
+        }
+    }
+
+    private fun handleNetworkReconnected() {
+        if (!repo.isAutoRetryOnReconnectEnabled()) return
+        if (isBlockedByWifiOnly()) return
+        var retriedCount = 0
+        DownloadStateHolder.updateAllTasks { task ->
+            val canRetryFailed = task.status == TaskStatus.FAILED &&
+                task.autoRetryCount < MAX_AUTO_RETRIES &&
+                isNetworkRetryableError(task.errorMessage)
+            val canResumeWifiWait = task.status == TaskStatus.PAUSED &&
+                task.errorMessage?.contains("Wi-Fi Only", ignoreCase = true) == true
+            if (canRetryFailed) {
+                retriedCount++
+                task.copy(
+                    status = TaskStatus.QUEUED,
+                    autoRetryCount = task.autoRetryCount + 1,
+                    errorMessage = null,
+                    currentLine = "Auto-retrying (${task.autoRetryCount + 1}/$MAX_AUTO_RETRIES)..."
+                )
+            } else if (canResumeWifiWait) {
+                retriedCount++
+                task.copy(
+                    status = TaskStatus.QUEUED,
+                    errorMessage = null,
+                    currentLine = "Resuming on Wi-Fi..."
+                )
+            } else {
+                task
+            }
+        }
+        if (retriedCount > 0) {
+            DownloadStateHolder.appendLog("Network restored — auto-retrying $retriedCount task(s)")
+            persistQueue()
+            ensureQueueProcessing()
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -466,15 +532,19 @@ class DownloadService : Service() {
                 else -> {
                     val msg = t.message ?: "Download failed"
                     val displayMsg = if (partialCount > 0) "$msg ($partialCount saved in Library)" else msg
+                    val willAutoRetry = repo.isAutoRetryOnReconnectEnabled() &&
+                        task.autoRetryCount < MAX_AUTO_RETRIES &&
+                        isNetworkRetryableError(msg)
+                    val retryNote = if (willAutoRetry) " · Will auto-retry on reconnect" else ""
                     DownloadStateHolder.updateTask(task.id) {
                         it.copy(
                             status = TaskStatus.FAILED,
                             speedText = "",
                             errorMessage = displayMsg,
-                            currentLine = displayMsg
+                            currentLine = "$displayMsg$retryNote"
                         )
                     }
-                    DownloadStateHolder.appendLog("ERROR: $displayMsg")
+                    DownloadStateHolder.appendLog("ERROR: $displayMsg$retryNote")
                     notifyResult(notificationManager, "Download failed", "${task.title}: $displayMsg")
                 }
             }
@@ -959,12 +1029,34 @@ class DownloadService : Service() {
     }
 
     override fun onDestroy() {
+        unregisterNetworkRetryCallback()
         releaseBackgroundLocks()
         serviceScope.cancel()
         super.onDestroy()
     }
 
     companion object {
+        const val MAX_AUTO_RETRIES = 3
+
+        fun isNetworkRetryableError(message: String?): Boolean {
+            val lower = message?.lowercase(Locale.US) ?: return false
+            val keywords = listOf(
+                "unable to resolve host",
+                "timed out",
+                "timeout",
+                "connection reset",
+                "connection aborted",
+                "network is unreachable",
+                "ssl",
+                "eof",
+                "incomplete read",
+                "temporary failure",
+                "no address associated",
+                "failed to connect",
+                "socketexception"
+            )
+            return keywords.any { lower.contains(it) }
+        }
         const val ACTION_PROCESS_QUEUE = "com.rahabi.ytdownloader.action.PROCESS_QUEUE"
         const val ACTION_PAUSE_TASK = "com.rahabi.ytdownloader.action.PAUSE_TASK"
         const val ACTION_PAUSE_ALL = "com.rahabi.ytdownloader.action.PAUSE_ALL"

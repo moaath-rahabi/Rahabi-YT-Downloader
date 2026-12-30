@@ -44,8 +44,14 @@ Native Android application built with **Kotlin + Jetpack Compose** and powered l
 
 YouTube · Facebook · Instagram (Reels, Videos, Photos & Carousels) · TikTok · X (Twitter) · Dailymotion · Reddit · Vimeo · SoundCloud (and 1,000+ extractors supported by the download engine).
 
-## Key Features (`v1.8.0`)
+## Key Features (`v1.9.0`)
 
+- **Quick Share Popup & Quick Settings Tile:** Sharing any link opens a sleek translucent overlay (`QuickShareActivity`) to pick `1080p` / `720p` / `4K` / `Audio`, subtitles, chapters, or `.srt` only — plus a **Quick Download** Quick Settings tile that reads your clipboard directly.
+- **Built-in In-App Video & Mini Audio Players:** Play downloaded videos directly inside the app with `-10s` / `+10s`, Next/Previous playlist navigation, seek bar, mute toggle, and external-app fallback; play Library audio tracks in the docked Mini Audio Player with artwork, track counter, auto-advance, and Previous/Next controls.
+- **Offline Local Video Tools (Zero Extra Size):** Convert any video on your phone to `MP3`, `M4A`, `Opus`, or `FLAC`, or compress to `720p` / `480p` (with optional trim & custom name) offline using the bundled `libffmpeg.so`.
+- **Smart Download Controls & Auto-Retry:** Automatic retry on network reconnect (up to 3×) and Wi-Fi wait resume, **Split by Chapters**, **Subtitles-Only (`.srt`)** with language picker (`AR+EN` / `AR` / `EN` / `All`), **Speed Limit** (`∞` / `1M` / `2M` / `5M` / `10M`), **Filename Templates**, and **Custom Save Folder** (SAF / SD Card).
+- **Organized 3-Tab Settings, System Theme & Backup:** Clean Settings screen split into **Settings** (4 collapsible groups), **Accounts & Tools**, and **About**, defaulting to **Follow System Theme** (`Dark` / `Light` / `System`), with portable **JSON Backup & Restore** (cookies excluded) and cleaner Queue without console logs.
+- **In-App WhatsApp Video Preview & Auto-Save:** Watch WhatsApp status videos directly inside the preview screen using responsive full-window insets (`safeDrawingPadding()`), plus an optional **Auto-Save Watched Statuses** toggle.
 - **Queue & Library Polish:** Direct single-tap remove button on every Queue card (completed, paused, failed, or active), **Clear All** with confirmation (in-app list only — downloaded files stay safely on your phone), Library sorting (**Newest / Largest / Name**), **Copy Source Link**, and **Open / Share** action buttons directly on download-complete notifications.
 - **Smart Download Tools:** **Trim / Clip** exact time ranges (`MM:SS` / `HH:MM:SS`), **Custom Filename** before downloading, **Batch Multi-Link** paste (one URL per line), **Duplicate Link Detection**, one-tap **Save Cover / Thumbnail**, and optional YouTube **SponsorBlock** skipping in Settings.
 - **WhatsApp Status Multi-Select & Repost:** Long-press any status to multi-select, save, or share multiple statuses at once, plus one-tap **Repost** to WhatsApp / WhatsApp Business from preview.

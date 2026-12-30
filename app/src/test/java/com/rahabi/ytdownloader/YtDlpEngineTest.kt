@@ -2,10 +2,14 @@ package com.rahabi.ytdownloader
 
 import com.rahabi.ytdownloader.engine.YtDlpEngine
 import com.rahabi.ytdownloader.model.AudioBitrate
+import com.rahabi.ytdownloader.model.AudioFormat
 import com.rahabi.ytdownloader.model.DownloadMode
+import com.rahabi.ytdownloader.model.HistoryEntry
 import com.rahabi.ytdownloader.model.MediaPlatform
 import com.rahabi.ytdownloader.model.QualityPreset
 import com.rahabi.ytdownloader.model.VideoPreview
+import com.rahabi.ytdownloader.service.DownloadService
+import com.rahabi.ytdownloader.service.MiniPlayerState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -525,5 +529,75 @@ class YtDlpEngineTest {
         assertTrue(args.any { it.first == "--download-sections" && it.second == "*00:00:30-00:01:00" })
         assertTrue(args.any { it.first == "--force-keyframes-at-cuts" })
         assertTrue(args.any { it.first == "--sponsorblock-remove" && it.second == "sponsor,selfpromo,interaction" })
+    }
+
+    @Test
+    fun buildRequestArgs_v190_audioFormatSpeedLimitChaptersAndSubsOnly() {
+        val flacArgs = YtDlpEngine.buildRequestArgs(
+            outputTemplate = "/tmp/track.%(ext)s",
+            mode = DownloadMode.AUDIO_MP3,
+            quality = QualityPreset.BEST,
+            includeSubtitles = false,
+            audioFormat = AudioFormat.FLAC,
+            speedLimitArg = "2M"
+        )
+        assertTrue(flacArgs.any { it.first == "--audio-format" && it.second == "flac" })
+        assertTrue(flacArgs.any { it.first == "--limit-rate" && it.second == "2M" })
+
+        val chapterArgs = YtDlpEngine.buildRequestArgs(
+            outputTemplate = "/tmp/vid.%(ext)s",
+            mode = DownloadMode.SINGLE_VIDEO,
+            quality = QualityPreset.COMPATIBLE_1080,
+            includeSubtitles = true,
+            splitByChapters = true,
+            subtitleLangs = "ar"
+        )
+        assertTrue(chapterArgs.any { it.first == "--split-chapters" })
+        assertTrue(chapterArgs.any { it.first == "--sub-langs" && it.second == "ar" })
+
+        val subsOnlyArgs = YtDlpEngine.buildRequestArgs(
+            outputTemplate = "/tmp/sub.%(ext)s",
+            mode = DownloadMode.SINGLE_VIDEO,
+            quality = QualityPreset.COMPATIBLE_1080,
+            includeSubtitles = true,
+            subtitlesOnly = true,
+            subtitleLangs = "en"
+        )
+        assertTrue(subsOnlyArgs.any { it.first == "--skip-download" })
+        assertTrue(subsOnlyArgs.any { it.first == "--convert-subs" && it.second == "srt" })
+        assertTrue(subsOnlyArgs.any { it.first == "--sub-langs" && it.second == "en" })
+    }
+
+    @Test
+    fun isNetworkRetryableError_matchesTransientNetworkFailuresOnly() {
+        assertTrue(DownloadService.isNetworkRetryableError("Unable to resolve host www.youtube.com"))
+        assertTrue(DownloadService.isNetworkRetryableError("Socket timed out after 15 seconds"))
+        assertTrue(DownloadService.isNetworkRetryableError("Connection reset by peer"))
+        assertFalse(DownloadService.isNetworkRetryableError("Private video. Sign in required."))
+        assertFalse(DownloadService.isNetworkRetryableError(null))
+    }
+
+    @Test
+    fun miniPlayerState_computesPreviousAndNextCorrectly() {
+        val t1 = HistoryEntry("1", "A", "a.mp3", "content://a", "audio/mpeg", DownloadMode.AUDIO_MP3, 1L)
+        val t2 = HistoryEntry("2", "B", "b.mp3", "content://b", "audio/mpeg", DownloadMode.AUDIO_MP3, 2L)
+        val t3 = HistoryEntry("3", "C", "c.mp3", "content://c", "audio/mpeg", DownloadMode.AUDIO_MP3, 3L)
+        val list = listOf(t1, t2, t3)
+
+        val first = MiniPlayerState(currentItem = t1, playlist = list, currentIndex = 0)
+        assertFalse(first.hasPrevious)
+        assertTrue(first.hasNext)
+
+        val middle = MiniPlayerState(currentItem = t2, playlist = list, currentIndex = 1)
+        assertTrue(middle.hasPrevious)
+        assertTrue(middle.hasNext)
+
+        val last = MiniPlayerState(currentItem = t3, playlist = list, currentIndex = 2)
+        assertTrue(last.hasPrevious)
+        assertFalse(last.hasNext)
+
+        val empty = MiniPlayerState()
+        assertFalse(empty.hasPrevious)
+        assertFalse(empty.hasNext)
     }
 }

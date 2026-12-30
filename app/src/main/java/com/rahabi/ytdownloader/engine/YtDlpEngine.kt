@@ -7,8 +7,10 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
+import androidx.documentfile.provider.DocumentFile
 import com.rahabi.ytdownloader.data.SettingsRepository
 import com.rahabi.ytdownloader.model.AudioBitrate
+import com.rahabi.ytdownloader.model.AudioFormat
 import com.rahabi.ytdownloader.model.DownloadMode
 import com.rahabi.ytdownloader.model.DownloadTask
 import com.rahabi.ytdownloader.model.MediaPlatform
@@ -17,6 +19,7 @@ import com.rahabi.ytdownloader.model.PlaylistSummary
 import com.rahabi.ytdownloader.model.QualityOption
 import com.rahabi.ytdownloader.model.QualityPreset
 import com.rahabi.ytdownloader.model.SocialAccountPlatform
+import com.rahabi.ytdownloader.model.SubtitleLanguageMode
 import com.rahabi.ytdownloader.model.VideoPreview
 import com.rahabi.ytdownloader.model.YtDlpChannel
 import com.yausername.ffmpeg.FFmpeg
@@ -58,7 +61,10 @@ object YtDlpEngine {
     private val speedRegex = Regex("""at\s+([0-9.]+\s*[KMG]i?B/s)""", RegexOption.IGNORE_CASE)
     private val playlistItemRegex = Regex("""Downloading item (\d+) of (\d+)""", RegexOption.IGNORE_CASE)
     private val intermediateFormatRegex = Regex("""\.f\d+\.[a-z0-9]+$""", RegexOption.IGNORE_CASE)
-    private val publishableMediaExts = setOf("mp4", "mkv", "webm", "mp3", "m4a", "opus", "ogg", "mov", "flv", "jpg", "jpeg", "png", "webp")
+    private val publishableMediaExts = setOf(
+        "mp4", "mkv", "webm", "mp3", "m4a", "opus", "flac", "ogg",
+        "mov", "flv", "jpg", "jpeg", "png", "webp", "srt", "vtt"
+    )
 
     private const val MAX_PREVIEW_CACHE_SIZE = 20
     private val previewCache = object : LinkedHashMap<String, VideoPreview>(24, 0.75f, true) {
@@ -925,7 +931,12 @@ object YtDlpEngine {
         extractorArgs: String? = null,
         userAgent: String? = null,
         downloadSection: String? = null,
-        sponsorBlock: Boolean = false
+        sponsorBlock: Boolean = false,
+        audioFormat: AudioFormat = AudioFormat.MP3,
+        speedLimitArg: String? = null,
+        splitByChapters: Boolean = false,
+        subtitlesOnly: Boolean = false,
+        subtitleLangs: String = "ar,en"
     ): List<Pair<String, String?>> {
         val args = mutableListOf<Pair<String, String?>>(
             "--no-mtime" to null,
@@ -946,20 +957,40 @@ object YtDlpEngine {
         if (!cookiesFilePath.isNullOrBlank()) {
             args += "--cookies" to cookiesFilePath
         }
+        if (!speedLimitArg.isNullOrBlank()) {
+            args += "--limit-rate" to speedLimitArg
+        }
         if (!downloadSection.isNullOrBlank()) {
             args += "--download-sections" to downloadSection
             args += "--force-keyframes-at-cuts" to null
         }
-        if (sponsorBlock) {
+        if (sponsorBlock && !subtitlesOnly) {
             args += "--sponsorblock-remove" to "sponsor,selfpromo,interaction"
+        }
+        if (splitByChapters && !subtitlesOnly) {
+            args += "--split-chapters" to null
+        }
+
+        if (subtitlesOnly) {
+            args += "--no-playlist" to null
+            args += "--skip-download" to null
+            args += "--write-subs" to null
+            args += "--write-auto-subs" to null
+            args += "--sub-langs" to subtitleLangs.ifBlank { "ar,en" }
+            args += "--convert-subs" to "srt"
+            return args
         }
 
         if (mode == DownloadMode.AUDIO_MP3) {
             args += "--no-playlist" to null
             args += "-x" to null
-            args += "--audio-format" to "mp3"
-            args += "--audio-quality" to audioBitrate.ytDlpArg
-            args += "--embed-thumbnail" to null
+            args += "--audio-format" to audioFormat.ytDlpArg
+            if (audioFormat != AudioFormat.FLAC) {
+                args += "--audio-quality" to audioBitrate.ytDlpArg
+            }
+            if (audioFormat == AudioFormat.MP3 || audioFormat == AudioFormat.M4A || audioFormat == AudioFormat.FLAC) {
+                args += "--embed-thumbnail" to null
+            }
             args += "--add-metadata" to null
             return args
         }
@@ -1001,7 +1032,7 @@ object YtDlpEngine {
         if (includeSubtitles) {
             args += "--write-subs" to null
             args += "--write-auto-subs" to null
-            args += "--sub-langs" to "ar,en"
+            args += "--sub-langs" to subtitleLangs.ifBlank { "ar,en" }
             args += "--embed-subs" to null
         }
 
@@ -1065,9 +1096,11 @@ object YtDlpEngine {
         onProgress: (progress: Float, etaSeconds: Long, line: String) -> Unit
     ) {
         val request = YoutubeDLRequest(task.url)
+        val repo = SettingsRepository(context)
         val sectionArg = buildDownloadSectionArg(task.clipStartSeconds, task.clipEndSeconds)
         val useSponsorBlock = detectPlatform(task.url) == MediaPlatform.YOUTUBE &&
-            SettingsRepository(context).isSponsorBlockEnabled()
+            repo.isSponsorBlockEnabled()
+        val speedLimitArg = repo.loadSpeedLimit().ytDlpArg
         buildRequestArgs(
             outputTemplate = outputTemplate,
             mode = task.mode,
@@ -1080,7 +1113,12 @@ object YtDlpEngine {
             extractorArgs = extractorArgs,
             userAgent = userAgent,
             downloadSection = sectionArg,
-            sponsorBlock = useSponsorBlock
+            sponsorBlock = useSponsorBlock,
+            audioFormat = task.audioFormat,
+            speedLimitArg = speedLimitArg,
+            splitByChapters = task.splitByChapters,
+            subtitlesOnly = task.subtitlesOnly,
+            subtitleLangs = task.subtitleLangMode.ytDlpLangs
         ).forEach { (flag, value) ->
             if (value == null) request.addOption(flag) else request.addOption(flag, value)
         }
@@ -1212,10 +1250,11 @@ object YtDlpEngine {
         ensureInitialized(context)
 
         val cleanName = sanitizeCustomFileName(task.customFileName)
+        val templatePattern = SettingsRepository(context).loadFilenameTemplate().ytDlpTemplate
         val outputTemplate = if (cleanName != null && task.mode != DownloadMode.PLAYLIST) {
             "${stagingDir.absolutePath}/$cleanName.%(ext)s"
         } else {
-            "${stagingDir.absolutePath}/%(title).120B.%(ext)s"
+            "${stagingDir.absolutePath}/$templatePattern.%(ext)s"
         }
         val archivePath = if (task.mode == DownloadMode.PLAYLIST) {
             File(stagingDir, "downloaded_archive.txt").absolutePath
@@ -1431,13 +1470,21 @@ object YtDlpEngine {
         }
     }
 
+    fun publishFile(context: Context, sourceFile: File): SavedMediaResult =
+        publishToPublicDownloads(context, sourceFile)
+
     private fun publishToPublicDownloads(context: Context, sourceFile: File): SavedMediaResult {
         val ext = sourceFile.extension.lowercase()
         val mimeType = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
             ?: when (ext) {
                 "mp3" -> "audio/mpeg"
                 "m4a" -> "audio/mp4"
+                "opus" -> "audio/opus"
+                "flac" -> "audio/flac"
+                "ogg" -> "audio/ogg"
                 "webm" -> "video/webm"
+                "srt" -> "application/x-subrip"
+                "vtt" -> "text/vtt"
                 "jpg", "jpeg" -> "image/jpeg"
                 "png" -> "image/png"
                 "webp" -> "image/webp"
@@ -1448,6 +1495,33 @@ object YtDlpEngine {
         val cleanName = sourceFile.name
         val title = sourceFile.nameWithoutExtension
         val fileSize = sourceFile.length().coerceAtLeast(0L)
+
+        // If user configured a custom SAF folder (e.g., SD card), try saving there first.
+        val customTreeStr = SettingsRepository(context).loadCustomSaveTreeUri()
+        if (!customTreeStr.isNullOrBlank()) {
+            val safSaved = runCatching {
+                val treeUri = Uri.parse(customTreeStr)
+                val parentDoc = DocumentFile.fromTreeUri(context, treeUri)
+                if (parentDoc != null && parentDoc.canWrite()) {
+                    val existing = parentDoc.findFile(cleanName)
+                    val targetDoc = existing ?: parentDoc.createFile(mimeType, cleanName)
+                    if (targetDoc != null) {
+                        context.contentResolver.openOutputStream(targetDoc.uri)?.use { out ->
+                            sourceFile.inputStream().use { input -> input.copyTo(out) }
+                            out.flush()
+                        } ?: return@runCatching null
+                        SavedMediaResult(
+                            fileName = targetDoc.name ?: cleanName,
+                            title = title,
+                            uri = targetDoc.uri,
+                            mimeType = mimeType,
+                            fileSizeBytes = fileSize
+                        )
+                    } else null
+                } else null
+            }.getOrNull()
+            if (safSaved != null) return safSaved
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver

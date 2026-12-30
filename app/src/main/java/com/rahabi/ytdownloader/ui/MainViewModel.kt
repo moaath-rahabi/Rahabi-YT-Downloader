@@ -1,20 +1,26 @@
 package com.rahabi.ytdownloader.ui
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rahabi.ytdownloader.BuildConfig
 import com.rahabi.ytdownloader.data.SettingsRepository
 import com.rahabi.ytdownloader.engine.AppUpdater
+import com.rahabi.ytdownloader.engine.BackupManager
 import com.rahabi.ytdownloader.engine.CookieStore
+import com.rahabi.ytdownloader.engine.LocalMediaProcessor
+import com.rahabi.ytdownloader.engine.LocalToolAction
 import com.rahabi.ytdownloader.engine.WhatsAppStatusStore
 import com.rahabi.ytdownloader.engine.YtDlpEngine
 import com.rahabi.ytdownloader.model.AppLanguage
 import com.rahabi.ytdownloader.model.AppSettings
 import com.rahabi.ytdownloader.model.AudioBitrate
+import com.rahabi.ytdownloader.model.AudioFormat
 import com.rahabi.ytdownloader.model.DownloadMode
 import com.rahabi.ytdownloader.model.DownloadTask
+import com.rahabi.ytdownloader.model.FilenameTemplate
 import com.rahabi.ytdownloader.model.HistoryEntry
 import com.rahabi.ytdownloader.model.LinkedAccountStatus
 import com.rahabi.ytdownloader.model.PlaylistEntryItem
@@ -22,7 +28,10 @@ import com.rahabi.ytdownloader.model.PlaylistSummary
 import com.rahabi.ytdownloader.model.QualityOption
 import com.rahabi.ytdownloader.model.QualityPreset
 import com.rahabi.ytdownloader.model.SocialAccountPlatform
+import com.rahabi.ytdownloader.model.SpeedLimitOption
+import com.rahabi.ytdownloader.model.SubtitleLanguageMode
 import com.rahabi.ytdownloader.model.TaskStatus
+import com.rahabi.ytdownloader.model.ThemeMode
 import com.rahabi.ytdownloader.model.VideoPreview
 import com.rahabi.ytdownloader.model.WhatsAppSource
 import com.rahabi.ytdownloader.model.WhatsAppStatusFilter
@@ -99,6 +108,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isSavingThumbnail = MutableStateFlow(false)
     val isSavingThumbnail: StateFlow<Boolean> = _isSavingThumbnail.asStateFlow()
+
+    private val _splitByChapters = MutableStateFlow(false)
+    val splitByChapters: StateFlow<Boolean> = _splitByChapters.asStateFlow()
+
+    private val _subtitlesOnly = MutableStateFlow(false)
+    val subtitlesOnly: StateFlow<Boolean> = _subtitlesOnly.asStateFlow()
+
+    private val _isProcessingLocalTool = MutableStateFlow(false)
+    val isProcessingLocalTool: StateFlow<Boolean> = _isProcessingLocalTool.asStateFlow()
+
+    private val _localToolMessage = MutableStateFlow<String?>(null)
+    val localToolMessage: StateFlow<String?> = _localToolMessage.asStateFlow()
 
     private val _preview = MutableStateFlow<VideoPreview?>(null)
     val preview: StateFlow<VideoPreview?> = _preview.asStateFlow()
@@ -444,8 +465,178 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun toggleTheme() {
-        updateSettings { it.copy(darkTheme = !it.darkTheme) }
+    fun toggleTheme(currentlyDark: Boolean = _settings.value.darkTheme) {
+        updateSettings {
+            val nextMode = if (currentlyDark) ThemeMode.LIGHT else ThemeMode.DARK
+            it.copy(darkTheme = nextMode != ThemeMode.LIGHT, themeMode = nextMode)
+        }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        updateSettings { it.copy(darkTheme = mode != ThemeMode.LIGHT, themeMode = mode) }
+    }
+
+    fun setAudioFormat(format: AudioFormat) {
+        updateSettings { it.copy(audioFormat = format) }
+    }
+
+    fun setSubtitleLangMode(mode: SubtitleLanguageMode) {
+        updateSettings { it.copy(subtitleLangMode = mode) }
+    }
+
+    fun setSpeedLimit(limit: SpeedLimitOption) {
+        updateSettings { it.copy(speedLimit = limit) }
+    }
+
+    fun setFilenameTemplate(template: FilenameTemplate) {
+        updateSettings { it.copy(filenameTemplate = template) }
+    }
+
+    fun setAutoRetryOnReconnect(enabled: Boolean) {
+        updateSettings { it.copy(autoRetryOnReconnect = enabled) }
+    }
+
+    fun setWaAutoSaveStatuses(enabled: Boolean) {
+        updateSettings { it.copy(waAutoSaveStatuses = enabled) }
+    }
+
+    fun setSplitByChapters(enabled: Boolean) {
+        _splitByChapters.value = enabled
+        if (enabled) _subtitlesOnly.value = false
+    }
+
+    fun setSubtitlesOnly(enabled: Boolean) {
+        _subtitlesOnly.value = enabled
+        if (enabled) _splitByChapters.value = false
+    }
+
+    fun setCustomSaveFolder(treeUri: Uri?) {
+        val strings = stringsFor(_settings.value.language)
+        if (treeUri == null) return
+        val app = getApplication<Application>()
+        runCatching {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            app.contentResolver.takePersistableUriPermission(treeUri, flags)
+        }
+        updateSettings { it.copy(customSaveTreeUri = treeUri.toString()) }
+        _bannerMessage.value = strings.customFolderSetToast
+    }
+
+    fun clearCustomSaveFolder() {
+        val strings = stringsFor(_settings.value.language)
+        updateSettings { it.copy(customSaveTreeUri = null) }
+        _bannerMessage.value = strings.customFolderResetToast
+    }
+
+    fun exportBackup(destinationUri: Uri?) {
+        if (destinationUri == null) return
+        val strings = stringsFor(_settings.value.language)
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val json = BackupManager.serialize(_settings.value, _history.value)
+                    app.contentResolver.openOutputStream(destinationUri, "wt")?.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                        out.flush()
+                    } ?: throw IllegalStateException("Could not open output stream")
+                }
+            }
+            _bannerMessage.value = if (result.isSuccess) {
+                strings.backupExportedToast
+            } else {
+                "${strings.backupFailedToast} (${result.exceptionOrNull()?.localizedMessage ?: "error"})"
+            }
+        }
+    }
+
+    fun importBackup(sourceUri: Uri?) {
+        if (sourceUri == null) return
+        val strings = stringsFor(_settings.value.language)
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val text = app.contentResolver.openInputStream(sourceUri)?.use { inp ->
+                        inp.bufferedReader(Charsets.UTF_8).readText()
+                    } ?: throw IllegalStateException("Could not read file")
+                    BackupManager.deserialize(text, _settings.value)
+                }
+            }
+            result.onSuccess { payload ->
+                updateSettings { payload.settings }
+                if (payload.history.isNotEmpty()) {
+                    _history.value = payload.history
+                    repo.saveHistory(payload.history)
+                }
+                _bannerMessage.value = strings.backupImportedToast
+            }.onFailure { err ->
+                _bannerMessage.value = "${strings.backupFailedToast} (${err.localizedMessage ?: "error"})"
+            }
+        }
+    }
+
+    fun clearLocalToolMessage() {
+        _localToolMessage.value = null
+    }
+
+    fun runLocalMediaTool(
+        sourceUri: Uri,
+        action: LocalToolAction,
+        audioFormat: AudioFormat,
+        audioBitrate: AudioBitrate,
+        startSec: Long?,
+        endSec: Long?,
+        customName: String?,
+        onDone: () -> Unit = {}
+    ) {
+        if (_isProcessingLocalTool.value) return
+        val strings = stringsFor(_settings.value.language)
+        _isProcessingLocalTool.value = true
+        _localToolMessage.value = strings.localToolsProcessing
+        viewModelScope.launch {
+            val res = runCatching {
+                LocalMediaProcessor.processLocalUri(
+                    context = getApplication(),
+                    sourceUri = sourceUri,
+                    action = action,
+                    audioFormat = audioFormat,
+                    audioBitrate = audioBitrate,
+                    startSec = startSec,
+                    endSec = endSec,
+                    customName = customName
+                )
+            }
+            _isProcessingLocalTool.value = false
+            res.onSuccess { saved ->
+                val entry = HistoryEntry(
+                    id = UUID.randomUUID().toString(),
+                    title = saved.title,
+                    fileName = saved.fileName,
+                    uriString = saved.uri.toString(),
+                    mimeType = saved.mimeType,
+                    mode = if (action == LocalToolAction.EXTRACT_AUDIO) DownloadMode.AUDIO_MP3 else DownloadMode.SINGLE_VIDEO,
+                    timestampMillis = System.currentTimeMillis(),
+                    qualityLabel = when (action) {
+                        LocalToolAction.EXTRACT_AUDIO -> "${audioFormat.label} · ${audioBitrate.label}"
+                        LocalToolAction.COMPRESS_720P -> "720p"
+                        LocalToolAction.COMPRESS_480P -> "480p"
+                    },
+                    fileSizeBytes = saved.fileSizeBytes
+                )
+                repo.prependHistory(entry)
+                _history.update { current ->
+                    if (current.any { it.id == entry.id }) current else listOf(entry) + current
+                }
+                _localToolMessage.value = null
+                _bannerMessage.value = "${strings.localToolsDoneToast} (${saved.fileName})"
+                onDone()
+            }.onFailure { err ->
+                val msg = "${strings.localToolsFailedToast} (${err.localizedMessage ?: "error"})"
+                _localToolMessage.value = msg
+                _bannerMessage.value = msg
+            }
+        }
     }
 
     fun setUseCookies(enabled: Boolean) {
@@ -585,8 +776,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val currentSettings = _settings.value
+        val subsOnlyNow = _subtitlesOnly.value
+        val splitChaptersNow = _splitByChapters.value && !subsOnlyNow
         val fallbackLabel = when {
-            currentSettings.defaultMode == DownloadMode.AUDIO_MP3 -> "MP3 · ${currentSettings.audioBitrate.label}"
+            subsOnlyNow -> "SRT"
+            currentSettings.defaultMode == DownloadMode.AUDIO_MP3 -> "${currentSettings.audioFormat.label} · ${currentSettings.audioBitrate.label}"
             currentSettings.defaultQuality == QualityPreset.ULTRA_4K -> "4K"
             currentSettings.defaultQuality == QualityPreset.COMPATIBLE_1080 -> "1080p"
             currentSettings.defaultQuality == QualityPreset.BEST -> "Best"
@@ -604,8 +798,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     quality = currentSettings.defaultQuality,
                     qualityLabel = fallbackLabel,
                     audioBitrate = currentSettings.audioBitrate,
+                    audioFormat = currentSettings.audioFormat,
                     platform = YtDlpEngine.detectPlatform(link),
-                    includeSubtitles = currentSettings.includeSubtitles,
+                    includeSubtitles = currentSettings.includeSubtitles || subsOnlyNow,
+                    subtitlesOnly = subsOnlyNow,
+                    subtitleLangMode = currentSettings.subtitleLangMode,
+                    splitByChapters = splitChaptersNow,
                     status = TaskStatus.QUEUED,
                     currentLine = strings.statusQueued
                 )
@@ -613,6 +811,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             DownloadStateHolder.enqueueTasks(batchTasks)
             repo.savePendingTasks(DownloadStateHolder.tasks.value)
             DownloadService.processQueue(getApplication())
+            _splitByChapters.value = false
+            _subtitlesOnly.value = false
             _bannerMessage.value = "${strings.batchAddedToastPrefix} ${allUrls.size}"
             refreshDuplicateMatch(_urlInput.value)
             onEnqueued()
@@ -689,7 +889,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val effectiveFallbackLabel = when {
-            effectiveMode == DownloadMode.AUDIO_MP3 -> "MP3 · ${currentSettings.audioBitrate.label}"
+            subsOnlyNow -> "SRT"
+            effectiveMode == DownloadMode.AUDIO_MP3 -> "${currentSettings.audioFormat.label} · ${currentSettings.audioBitrate.label}"
             currentSettings.defaultQuality == QualityPreset.ULTRA_4K -> "4K"
             currentSettings.defaultQuality == QualityPreset.COMPATIBLE_1080 -> "1080p"
             currentSettings.defaultQuality == QualityPreset.BEST -> "Best"
@@ -754,11 +955,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             mode = effectiveMode,
             quality = currentSettings.defaultQuality,
             customFormatSelector = chosenOption?.takeUnless { it.isAudioOnly }?.formatSelector,
-            qualityLabel = (chosenOption?.label ?: effectiveFallbackLabel) + clipBadge,
+            qualityLabel = (if (subsOnlyNow) "SRT" else (chosenOption?.label ?: effectiveFallbackLabel)) + clipBadge,
             audioBitrate = currentSettings.audioBitrate,
+            audioFormat = currentSettings.audioFormat,
             durationSeconds = currentPreview?.durationSeconds ?: 0L,
             platform = YtDlpEngine.detectPlatform(extracted),
-            includeSubtitles = currentSettings.includeSubtitles,
+            includeSubtitles = currentSettings.includeSubtitles || subsOnlyNow,
+            subtitlesOnly = subsOnlyNow,
+            subtitleLangMode = currentSettings.subtitleLangMode,
+            splitByChapters = splitChaptersNow,
             estimatedBytes = chosenOption?.estimatedBytes,
             customFileName = customName,
             clipStartSeconds = startSec,
@@ -773,6 +978,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _customFileNameInput.value = ""
         _clipStartInput.value = ""
         _clipEndInput.value = ""
+        _splitByChapters.value = false
+        _subtitlesOnly.value = false
         refreshDuplicateMatch(_urlInput.value)
         _bannerMessage.value = strings.addedToQueue
         onEnqueued()
@@ -1115,6 +1322,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (_whatsAppState.value.selectedSource == source) {
                 _whatsAppState.update { it.copy(isLoading = false, items = loaded) }
+                if (_settings.value.waAutoSaveStatuses) {
+                    val unsaved = loaded.filterNot { it.isSaved }
+                    if (unsaved.isNotEmpty()) {
+                        autoSaveWhatsAppStatuses(unsaved)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun autoSaveWhatsAppStatuses(items: List<WhatsAppStatusItem>) {
+        val strings = stringsFor(_settings.value.language)
+        viewModelScope.launch {
+            var count = 0
+            val savedIds = mutableSetOf<String>()
+            val newEntries = mutableListOf<HistoryEntry>()
+            withContext(Dispatchers.IO) {
+                items.forEach { item ->
+                    runCatching {
+                        WhatsAppStatusStore.saveStatusToDevice(getApplication(), item, repo)
+                    }.onSuccess { entry ->
+                        count++
+                        savedIds.add(item.id)
+                        newEntries.add(entry)
+                    }
+                }
+            }
+            if (count > 0) {
+                _history.update { current ->
+                    val existing = current.map { it.id }.toSet()
+                    newEntries.filterNot { it.id in existing }.reversed() + current
+                }
+                _whatsAppState.update { st ->
+                    st.copy(items = st.items.map { if (it.id in savedIds) it.copy(isSaved = true) else it })
+                }
+                _bannerMessage.value = "${strings.waAutoSavedToastPrefix} $count"
             }
         }
     }

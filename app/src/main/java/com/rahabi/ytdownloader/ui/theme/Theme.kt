@@ -248,11 +248,12 @@ val TabularNumberStyle = TextStyle(
 @Composable
 fun RahabiYtTheme(
     darkTheme: Boolean = true,
+    applySystemBars: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val extended = if (darkTheme) DarkExtendedColors else LightExtendedColors
     val view = LocalView.current
-    if (!view.isInEditMode) {
+    if (!view.isInEditMode && applySystemBars) {
         SideEffect {
             val window = (view.context as? Activity)?.window ?: return@SideEffect
             @Suppress("DEPRECATION")

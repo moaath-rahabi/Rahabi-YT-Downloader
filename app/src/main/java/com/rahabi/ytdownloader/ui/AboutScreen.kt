@@ -1,8 +1,12 @@
 package com.rahabi.ytdownloader.ui
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -39,12 +43,16 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.PlayArrow
@@ -68,6 +76,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -87,11 +100,17 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.rahabi.ytdownloader.BuildConfig
 import com.rahabi.ytdownloader.R
 import com.rahabi.ytdownloader.engine.AppUpdater
+import com.rahabi.ytdownloader.engine.WhatsAppStatusStore
 import com.rahabi.ytdownloader.engine.YtDlpEngine
 import com.rahabi.ytdownloader.model.AppLanguage
 import com.rahabi.ytdownloader.model.AppSettings
+import com.rahabi.ytdownloader.model.AudioFormat
+import com.rahabi.ytdownloader.model.FilenameTemplate
 import com.rahabi.ytdownloader.model.LinkedAccountStatus
 import com.rahabi.ytdownloader.model.SocialAccountPlatform
+import com.rahabi.ytdownloader.model.SpeedLimitOption
+import com.rahabi.ytdownloader.model.SubtitleLanguageMode
+import com.rahabi.ytdownloader.model.ThemeMode
 import com.rahabi.ytdownloader.model.YtDlpChannel
 import com.rahabi.ytdownloader.service.AppUpdateUiState
 import com.rahabi.ytdownloader.ui.components.CircularIconAction
@@ -129,6 +148,18 @@ fun AboutScreen(
     onToggleWifiOnly: (Boolean) -> Unit,
     onToggleClipboardAutoDetect: (Boolean) -> Unit,
     onToggleSponsorBlock: (Boolean) -> Unit,
+    onSelectThemeMode: (ThemeMode) -> Unit,
+    onSelectAudioFormat: (AudioFormat) -> Unit,
+    onSelectSubtitleLangMode: (SubtitleLanguageMode) -> Unit,
+    onSelectSpeedLimit: (SpeedLimitOption) -> Unit,
+    onSelectFilenameTemplate: (FilenameTemplate) -> Unit,
+    onToggleAutoRetry: (Boolean) -> Unit,
+    onToggleWaAutoSave: (Boolean) -> Unit,
+    onPickCustomFolder: (Uri?) -> Unit,
+    onResetCustomFolder: () -> Unit,
+    onExportBackup: (Uri?) -> Unit,
+    onImportBackup: (Uri?) -> Unit,
+    onOpenLocalTools: () -> Unit,
     onClearCache: () -> Unit,
     onToggleUseCookies: (Boolean) -> Unit,
     onConnectAccount: (SocialAccountPlatform) -> Unit,
@@ -138,6 +169,31 @@ fun AboutScreen(
     val colors = MaterialTheme.rahabiColors
     val language = settings.language
     val useCookies = settings.useCookies
+
+    val customFolderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val uri = if (result.resultCode == Activity.RESULT_OK) result.data?.data else null
+        if (uri != null) onPickCustomFolder(uri)
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri -> if (uri != null) onExportBackup(uri) }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val uri = if (result.resultCode == Activity.RESULT_OK) result.data?.data else null
+        if (uri != null) onImportBackup(uri)
+    }
+
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var generalExpanded by remember { mutableStateOf(true) }
+    var downloadsExpanded by remember { mutableStateOf(false) }
+    var storageExpanded by remember { mutableStateOf(false) }
+    var updatesExpanded by remember { mutableStateOf(false) }
+    val formattedCache = YtDlpEngine.formatBytes(cacheSizeBytes).ifEmpty { "0 KB" }
 
     Column(
         modifier = Modifier
@@ -175,6 +231,73 @@ fun AboutScreen(
             )
         }
 
+        // Fixed 3-Tab Switcher
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 640.dp)
+                .padding(horizontal = horizontalPad, vertical = 6.dp)
+        ) {
+            RahabiSegmentedControl(
+                options = listOf(strings.tabSettings, strings.tabAccountsTools, strings.tabAbout),
+                selectedIndex = selectedTab,
+                onSelect = { selectedTab = it }
+            )
+        }
+
+        // Background app update strip visible across all tabs
+        updateState.availableUpdate?.let { pendingUpdate ->
+            val showBgStrip = updateState.isDownloading || updateState.isPaused || updateState.downloadedApkFile != null
+            if (showBgStrip) {
+                val pct = (updateState.downloadProgress * 100f).toInt().coerceIn(0, 100)
+                val bannerTitle = when {
+                    updateState.downloadedApkFile != null -> "${strings.updateReadyBgBanner} (v${pendingUpdate.versionName})"
+                    updateState.isDownloading -> "${strings.updateDownloadingBgBanner} · $pct%"
+                    else -> "${strings.updatePausedBgBanner} ($pct%)"
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 640.dp)
+                        .padding(horizontal = horizontalPad, vertical = 4.dp)
+                ) {
+                    Surface(
+                        onClick = onReopenUpdateDialog,
+                        shape = RoundedCornerShape(12.dp),
+                        color = colors.emeraldTint,
+                        border = BorderStroke(1.dp, colors.emeraldBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (updateState.downloadedApkFile != null) Icons.Default.InstallMobile else Icons.Default.SystemUpdateAlt,
+                                    contentDescription = null,
+                                    tint = colors.emerald,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = bannerTitle,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = colors.emerald,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (updateState.isDownloading || updateState.isPaused) {
+                                EmeraldProgressBar(progress = updateState.downloadProgress, height = 5.dp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -182,326 +305,498 @@ fun AboutScreen(
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(start = horizontalPad, end = horizontalPad, top = 4.dp, bottom = 24.dp),
+                .padding(start = horizontalPad, end = horizontalPad, top = 6.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Card 1: App Identity & Updates
-            RahabiCard {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+            if (selectedTab == 0) {
+                // Group 1: Appearance & General (expanded by default)
+                val themeSummary = when (settings.themeMode) {
+                    ThemeMode.SYSTEM -> strings.themeSystem
+                    ThemeMode.DARK -> strings.themeDark
+                    ThemeMode.LIGHT -> strings.themeLight
+                }
+                SettingsGroupCard(
+                    icon = Icons.Default.Palette,
+                    title = strings.groupGeneralTitle,
+                    summary = themeSummary,
+                    expanded = generalExpanded,
+                    onToggle = { generalExpanded = !generalExpanded }
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.brand_logo),
-                        contentDescription = strings.appTitle,
-                        modifier = Modifier
-                            .size(58.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .border(1.dp, colors.emeraldBorder, RoundedCornerShape(14.dp))
-                    )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "Rahabi Downloader",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            text = strings.themeModeLabel,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = colors.textPrimary
                         )
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = colors.emeraldTint,
-                            border = BorderStroke(1.dp, colors.emeraldBorder)
+                        RahabiSegmentedControl(
+                            options = listOf(strings.themeSystem, strings.themeDark, strings.themeLight),
+                            selectedIndex = when (settings.themeMode) {
+                                ThemeMode.SYSTEM -> 0
+                                ThemeMode.DARK -> 1
+                                ThemeMode.LIGHT -> 2
+                            },
+                            onSelect = { idx ->
+                                onSelectThemeMode(
+                                    when (idx) {
+                                        0 -> ThemeMode.SYSTEM
+                                        1 -> ThemeMode.DARK
+                                        else -> ThemeMode.LIGHT
+                                    }
+                                )
+                            }
+                        )
+                    }
+
+                    HorizontalDivider(color = colors.cardBorder)
+
+                    SettingsSwitchRow(
+                        title = strings.clipboardAutoDetectLabel,
+                        subtitle = strings.clipboardAutoDetectHint,
+                        checked = settings.clipboardAutoDetect,
+                        onCheckedChange = onToggleClipboardAutoDetect
+                    )
+
+                    HorizontalDivider(color = colors.cardBorder)
+
+                    SettingsSwitchRow(
+                        title = strings.waAutoSaveLabel,
+                        subtitle = strings.waAutoSaveHint,
+                        checked = settings.waAutoSaveStatuses,
+                        onCheckedChange = onToggleWaAutoSave
+                    )
+                }
+
+                // Group 2: Downloads & Quality (collapsed by default)
+                SettingsGroupCard(
+                    icon = Icons.Default.Tune,
+                    title = strings.groupDownloadsTitle,
+                    summary = "${settings.audioFormat.label} · ${settings.subtitleLangMode.ytDlpLangs.uppercase()} · ${settings.speedLimit.label}",
+                    expanded = downloadsExpanded,
+                    onToggle = { downloadsExpanded = !downloadsExpanded }
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = strings.audioFormatTitle,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textPrimary
+                        )
+                        RahabiSegmentedControl(
+                            options = AudioFormat.entries.map { it.label },
+                            selectedIndex = AudioFormat.entries.indexOf(settings.audioFormat).coerceAtLeast(0),
+                            onSelect = { idx -> onSelectAudioFormat(AudioFormat.entries[idx]) }
+                        )
+                    }
+
+                    HorizontalDivider(color = colors.cardBorder)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = strings.subtitleLangLabel,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textPrimary
+                        )
+                        RahabiSegmentedControl(
+                            options = listOf("AR+EN", "AR", "EN", strings.subtitleLangAll),
+                            selectedIndex = SubtitleLanguageMode.entries.indexOf(settings.subtitleLangMode).coerceAtLeast(0),
+                            onSelect = { idx -> onSelectSubtitleLangMode(SubtitleLanguageMode.entries[idx]) }
+                        )
+                    }
+
+                    HorizontalDivider(color = colors.cardBorder)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = strings.speedLimitLabel,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textPrimary
+                        )
+                        RahabiSegmentedControl(
+                            options = SpeedLimitOption.entries.map { if (it == SpeedLimitOption.UNLIMITED) "∞" else it.ytDlpArg ?: "∞" },
+                            selectedIndex = SpeedLimitOption.entries.indexOf(settings.speedLimit).coerceAtLeast(0),
+                            onSelect = { idx -> onSelectSpeedLimit(SpeedLimitOption.entries[idx]) }
+                        )
+                    }
+
+                    HorizontalDivider(color = colors.cardBorder)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = strings.filenameTemplateLabel,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textPrimary
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            val tmpls = listOf(
+                                FilenameTemplate.TITLE to strings.tmplTitle,
+                                FilenameTemplate.UPLOADER_TITLE to strings.tmplUploaderTitle,
+                                FilenameTemplate.TITLE_QUALITY to strings.tmplTitleQuality,
+                                FilenameTemplate.DATE_TITLE to strings.tmplDateTitle
+                            )
+                            tmpls.forEach { (tmpl, label) ->
+                                val selected = settings.filenameTemplate == tmpl
+                                Surface(
+                                    onClick = { onSelectFilenameTemplate(tmpl) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (selected) colors.emerald else colors.elevatedSurface,
+                                    border = BorderStroke(1.dp, if (selected) colors.emerald else colors.cardBorder)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (selected) colors.onEmerald else colors.textPrimary,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = colors.cardBorder)
+
+                    SettingsSwitchRow(
+                        title = strings.wifiOnlyLabel,
+                        subtitle = strings.wifiOnlyHint,
+                        checked = settings.wifiOnlyDownloads,
+                        onCheckedChange = onToggleWifiOnly
+                    )
+
+                    HorizontalDivider(color = colors.cardBorder)
+
+                    SettingsSwitchRow(
+                        title = strings.autoRetryLabel,
+                        subtitle = strings.autoRetryHint,
+                        checked = settings.autoRetryOnReconnect,
+                        onCheckedChange = onToggleAutoRetry
+                    )
+
+                    HorizontalDivider(color = colors.cardBorder)
+
+                    SettingsSwitchRow(
+                        title = strings.sponsorBlockLabel,
+                        subtitle = strings.sponsorBlockHint,
+                        checked = settings.sponsorBlockEnabled,
+                        onCheckedChange = onToggleSponsorBlock
+                    )
+                }
+
+                // Group 3: Storage & Backup (collapsed by default)
+                val folderSummary = if (settings.customSaveTreeUri != null) {
+                    strings.customSaveFolderCustom
+                } else {
+                    "Default"
+                }
+                SettingsGroupCard(
+                    icon = Icons.Default.FolderOpen,
+                    title = strings.groupStorageTitle,
+                    summary = "$folderSummary · $formattedCache",
+                    expanded = storageExpanded,
+                    onToggle = { storageExpanded = !storageExpanded }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = "v${BuildConfig.VERSION_NAME}",
-                                style = TabularNumberStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
-                                color = colors.emerald,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                text = strings.customSaveFolderLabel,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textPrimary
+                            )
+                            Text(
+                                text = if (settings.customSaveTreeUri != null) strings.customSaveFolderCustom else strings.customSaveFolderDefault,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (settings.customSaveTreeUri != null) colors.emerald else colors.textMuted
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { customFolderPicker.launch(WhatsAppStatusStore.buildOpenDeviceFolderTreeIntent()) },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, colors.cardBorder),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.heightIn(min = 36.dp)
+                        ) {
+                            Text(strings.chooseFolderBtn, style = MaterialTheme.typography.labelMedium, color = colors.textPrimary)
+                        }
+                        if (settings.customSaveTreeUri != null) {
+                            TextButton(
+                                onClick = onResetCustomFolder,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                            ) {
+                                Text(strings.resetFolderBtn, style = MaterialTheme.typography.labelSmall, color = colors.destructive)
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = colors.cardBorder)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = strings.backupSectionLabel,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textPrimary
+                        )
+                        Text(
+                            text = strings.backupSectionHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textMuted
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = { exportBackupLauncher.launch("rahabi_backup.json") },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, colors.cardBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 38.dp)
+                            ) {
+                                Text(strings.exportBackupBtn, style = MaterialTheme.typography.labelMedium, color = colors.textPrimary)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    importBackupLauncher.launch(
+                                        WhatsAppStatusStore.buildOpenDocumentAtRootIntent(arrayOf("application/json", "*/*"))
+                                    )
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, colors.cardBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 38.dp)
+                            ) {
+                                Text(strings.importBackupBtn, style = MaterialTheme.typography.labelMedium, color = colors.textPrimary)
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = colors.cardBorder)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = strings.clearCacheLabel,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textPrimary
+                            )
+                            Text(
+                                text = "${strings.clearCacheHint} · $formattedCache",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textMuted
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onClearCache,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, colors.cardBorder),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.heightIn(min = 36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CleaningServices,
+                                contentDescription = null,
+                                tint = colors.emerald,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = strings.clearCacheAction,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textPrimary
                             )
                         }
                     }
                 }
 
-                Text(
-                    text = strings.aboutTagline,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textMuted
-                )
-
-                Text(
-                    text = strings.updatesSectionTitle,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = colors.textPrimary
-                )
-
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                // Group 4: Updates & Engine (collapsed by default)
+                val channelLabel = if (settings.ytDlpChannel == YtDlpChannel.NIGHTLY) {
+                    strings.channelNightly
+                } else {
+                    strings.channelStable
+                }
+                SettingsGroupCard(
+                    icon = Icons.Default.SystemUpdateAlt,
+                    title = strings.groupUpdatesTitle,
+                    summary = "v${BuildConfig.VERSION_NAME} · $channelLabel",
+                    expanded = updatesExpanded,
+                    onToggle = { updatesExpanded = !updatesExpanded }
                 ) {
-                    Surface(
-                        onClick = { if (!updateState.isChecking) onCheckAppUpdate() },
-                        shape = RoundedCornerShape(12.dp),
-                        color = colors.emerald,
-                        modifier = Modifier.weight(1f)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .heightIn(min = 44.dp)
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
+                        Surface(
+                            onClick = { if (!updateState.isChecking) onCheckAppUpdate() },
+                            shape = RoundedCornerShape(12.dp),
+                            color = colors.emerald,
+                            modifier = Modifier.weight(1f)
                         ) {
-                            if (updateState.isChecking) {
+                            Row(
+                                modifier = Modifier
+                                    .heightIn(min = 44.dp)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                if (updateState.isChecking) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = colors.onEmerald
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.SystemUpdateAlt,
+                                        contentDescription = null,
+                                        tint = colors.onEmerald,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (updateState.isChecking) strings.checkingAppUpdate else strings.checkAppUpdate,
+                                    color = colors.onEmerald,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onUpdateEngine,
+                            enabled = !isUpdatingEngine,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, colors.cardBorder),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 44.dp)
+                        ) {
+                            if (isUpdatingEngine) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
                                     strokeWidth = 2.dp,
-                                    color = colors.onEmerald
+                                    color = colors.emerald
                                 )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.SystemUpdateAlt,
-                                    contentDescription = null,
-                                    tint = colors.onEmerald,
-                                    modifier = Modifier.size(17.dp)
-                                )
+                                Spacer(Modifier.width(6.dp))
                             }
-                            Spacer(Modifier.width(6.dp))
                             Text(
-                                text = if (updateState.isChecking) strings.checkingAppUpdate else strings.checkAppUpdate,
-                                color = colors.onEmerald,
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                text = strings.updateEngine,
+                                color = colors.textPrimary,
+                                style = MaterialTheme.typography.labelLarge,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
-                    OutlinedButton(
-                        onClick = onUpdateEngine,
-                        enabled = !isUpdatingEngine,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 44.dp)
-                    ) {
-                        if (isUpdatingEngine) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = colors.emerald
-                            )
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        Text(
-                            text = strings.updateEngine,
-                            color = colors.textPrimary,
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    updateState.statusMessage?.let { msg ->
+                        Text(text = msg, style = MaterialTheme.typography.bodySmall, color = colors.emerald)
                     }
-                }
-
-                updateState.availableUpdate?.let { pendingUpdate ->
-                    val showBgStrip = updateState.isDownloading || updateState.isPaused || updateState.downloadedApkFile != null
-                    if (showBgStrip) {
-                        val pct = (updateState.downloadProgress * 100f).toInt().coerceIn(0, 100)
-                        val bannerTitle = when {
-                            updateState.downloadedApkFile != null -> "${strings.updateReadyBgBanner} (v${pendingUpdate.versionName})"
-                            updateState.isDownloading -> "${strings.updateDownloadingBgBanner} · $pct%"
-                            else -> "${strings.updatePausedBgBanner} ($pct%)"
-                        }
-                        Surface(
-                            onClick = onReopenUpdateDialog,
-                            shape = RoundedCornerShape(12.dp),
-                            color = colors.emeraldTint,
-                            border = BorderStroke(1.dp, colors.emeraldBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (updateState.downloadedApkFile != null) Icons.Default.InstallMobile else Icons.Default.SystemUpdateAlt,
-                                        contentDescription = null,
-                                        tint = colors.emerald,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = bannerTitle,
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = colors.emerald,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                if (updateState.isDownloading || updateState.isPaused) {
-                                    EmeraldProgressBar(progress = updateState.downloadProgress, height = 5.dp)
-                                }
-                            }
-                        }
+                    updateState.errorMessage?.takeIf { updateState.availableUpdate == null }?.let { err ->
+                        Text(text = err, style = MaterialTheme.typography.bodySmall, color = colors.destructive)
                     }
-                }
 
-                updateState.statusMessage?.let { msg ->
-                    Text(
-                        text = msg,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.emerald
-                    )
-                }
-                updateState.errorMessage?.takeIf { updateState.availableUpdate == null }?.let { err ->
-                    Text(
-                        text = err,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.destructive
-                    )
-                }
-            }
+                    HorizontalDivider(color = colors.cardBorder)
 
-            // Card 2: App Settings & Controls
-            RahabiCard {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Tune,
-                        contentDescription = null,
-                        tint = colors.emerald,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = strings.settingsSectionTitle,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = colors.textPrimary,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = strings.ytDlpChannelLabel,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.textPrimary
-                    )
-                    Text(
-                        text = strings.ytDlpChannelHint,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textMuted
-                    )
-                    RahabiSegmentedControl(
-                        options = listOf(strings.channelNightly, strings.channelStable),
-                        selectedIndex = if (settings.ytDlpChannel == YtDlpChannel.NIGHTLY) 0 else 1,
-                        onSelect = { idx ->
-                            onSelectYtDlpChannel(
-                                if (idx == 0) YtDlpChannel.NIGHTLY else YtDlpChannel.STABLE
-                            )
-                        }
-                    )
-                }
-
-                HorizontalDivider(color = colors.cardBorder)
-
-                SettingsSwitchRow(
-                    title = strings.autoUpdateEngineLabel,
-                    subtitle = strings.autoUpdateEngineHint,
-                    checked = settings.autoUpdateEngine,
-                    onCheckedChange = onToggleAutoUpdateEngine
-                )
-
-                HorizontalDivider(color = colors.cardBorder)
-
-                SettingsSwitchRow(
-                    title = strings.autoCheckAppUpdateLabel,
-                    subtitle = strings.autoCheckAppUpdateHint,
-                    checked = settings.autoCheckAppUpdates,
-                    onCheckedChange = onToggleAutoCheckAppUpdates
-                )
-
-                HorizontalDivider(color = colors.cardBorder)
-
-                SettingsSwitchRow(
-                    title = strings.wifiOnlyLabel,
-                    subtitle = strings.wifiOnlyHint,
-                    checked = settings.wifiOnlyDownloads,
-                    onCheckedChange = onToggleWifiOnly
-                )
-
-                HorizontalDivider(color = colors.cardBorder)
-
-                SettingsSwitchRow(
-                    title = strings.clipboardAutoDetectLabel,
-                    subtitle = strings.clipboardAutoDetectHint,
-                    checked = settings.clipboardAutoDetect,
-                    onCheckedChange = onToggleClipboardAutoDetect
-                )
-
-                HorizontalDivider(color = colors.cardBorder)
-
-                SettingsSwitchRow(
-                    title = strings.sponsorBlockLabel,
-                    subtitle = strings.sponsorBlockHint,
-                    checked = settings.sponsorBlockEnabled,
-                    onCheckedChange = onToggleSponsorBlock
-                )
-
-                HorizontalDivider(color = colors.cardBorder)
-
-                val formattedCache = YtDlpEngine.formatBytes(cacheSizeBytes).ifEmpty { "0 KB" }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = strings.clearCacheLabel,
+                            text = strings.ytDlpChannelLabel,
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = colors.textPrimary
                         )
                         Text(
-                            text = "${strings.clearCacheHint} · $formattedCache",
+                            text = strings.ytDlpChannelHint,
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textMuted
                         )
-                    }
-                    OutlinedButton(
-                        onClick = onClearCache,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.heightIn(min = 36.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CleaningServices,
-                            contentDescription = null,
-                            tint = colors.emerald,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = strings.clearCacheAction,
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.textPrimary
+                        RahabiSegmentedControl(
+                            options = listOf(strings.channelNightly, strings.channelStable),
+                            selectedIndex = if (settings.ytDlpChannel == YtDlpChannel.NIGHTLY) 0 else 1,
+                            onSelect = { idx ->
+                                onSelectYtDlpChannel(
+                                    if (idx == 0) YtDlpChannel.NIGHTLY else YtDlpChannel.STABLE
+                                )
+                            }
                         )
                     }
+
+                    HorizontalDivider(color = colors.cardBorder)
+
+                    SettingsSwitchRow(
+                        title = strings.autoUpdateEngineLabel,
+                        subtitle = strings.autoUpdateEngineHint,
+                        checked = settings.autoUpdateEngine,
+                        onCheckedChange = onToggleAutoUpdateEngine
+                    )
+
+                    HorizontalDivider(color = colors.cardBorder)
+
+                    SettingsSwitchRow(
+                        title = strings.autoCheckAppUpdateLabel,
+                        subtitle = strings.autoCheckAppUpdateHint,
+                        checked = settings.autoCheckAppUpdates,
+                        onCheckedChange = onToggleAutoCheckAppUpdates
+                    )
                 }
             }
 
-            // Card 2: Connected Accounts (Local Cookies)
-            RahabiCard {
+            // Tab 1: Accounts & Tools
+            if (selectedTab == 1) {
+                RahabiCard {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.emeraldTint)
+                                .border(1.dp, colors.emeraldBorder, RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.MusicNote, null, tint = colors.emerald, modifier = Modifier.size(19.dp))
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.localToolsTitle,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = colors.textPrimary
+                            )
+                            Text(
+                                text = strings.localToolsSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textMuted
+                            )
+                        }
+                    }
+                    EmeraldGradientButton(
+                        text = strings.localToolsTitle,
+                        icon = Icons.Default.MusicNote,
+                        minHeight = 46.dp,
+                        onClick = onOpenLocalTools
+                    )
+                }
+
+                // Connected Accounts (Local Cookies)
+                RahabiCard {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -683,10 +978,72 @@ fun AboutScreen(
                         HorizontalDivider(color = colors.cardBorder)
                     }
                 }
-            }
+                }
+            } // end Tab 1 Connected Accounts
 
-            // Card 3: App Features
-            RahabiCard {
+            // Tab 2: About
+            if (selectedTab == 2) {
+                RahabiCard {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.brand_logo),
+                            contentDescription = strings.appTitle,
+                            modifier = Modifier
+                                .size(58.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .border(1.dp, colors.emeraldBorder, RoundedCornerShape(14.dp))
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Rahabi Downloader",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = colors.textPrimary
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = colors.emeraldTint,
+                                border = BorderStroke(1.dp, colors.emeraldBorder)
+                            ) {
+                                Text(
+                                    text = "v${BuildConfig.VERSION_NAME}",
+                                    style = TabularNumberStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                                    color = colors.emerald,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = strings.aboutTagline,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textMuted
+                    )
+
+                    OutlinedButton(
+                        onClick = { if (!updateState.isChecking) onCheckAppUpdate() },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, colors.emeraldBorder),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
+                    ) {
+                        Icon(Icons.Default.SystemUpdateAlt, null, tint = colors.emerald, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (updateState.isChecking) strings.checkingAppUpdate else strings.checkAppUpdate,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.emerald
+                        )
+                    }
+                }
+
+                // App Features
+                RahabiCard {
                 Text(
                     text = strings.featuresSectionTitle,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
@@ -863,6 +1220,74 @@ fun AboutScreen(
                         runCatching { context.startActivity(Intent.createChooser(shareIntent, strings.shareApp)) }
                     }
                 )
+            }
+            } // end Tab 2
+        }
+    }
+}
+
+@Composable
+private fun SettingsGroupCard(
+    icon: ImageVector,
+    title: String,
+    summary: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val colors = MaterialTheme.rahabiColors
+    RahabiCard {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onToggle),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.emeraldTint)
+                    .border(1.dp, colors.emeraldBorder, RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, null, tint = colors.emerald, modifier = Modifier.size(18.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!expanded && summary.isNotBlank()) {
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Icon(
+                imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                contentDescription = null,
+                tint = colors.textMuted,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        AnimatedVisibility(visible = expanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                content()
             }
         }
     }

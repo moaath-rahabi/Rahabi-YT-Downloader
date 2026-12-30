@@ -3,6 +3,15 @@ package com.rahabi.ytdownloader.ui
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.VideoView
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Pause
+import com.rahabi.ytdownloader.service.MiniAudioPlayer
+import androidx.compose.runtime.LaunchedEffect
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -73,8 +82,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -109,12 +116,12 @@ fun WhatsAppStatusTabContent(
     onToggleSelect: (String) -> Unit,
     onSelectAllVisible: () -> Unit,
     onClearSelection: () -> Unit,
-    onSaveSelected: () -> Unit
+    onSaveSelected: () -> Unit,
+    onPreviewStatus: (WhatsAppStatusItem) -> Unit
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.rahabiColors
     val lifecycleOwner = LocalLifecycleOwner.current
-    var previewItem by remember { mutableStateOf<WhatsAppStatusItem?>(null) }
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -519,7 +526,7 @@ fun WhatsAppStatusTabContent(
                                 strings = strings,
                                 onPreview = {
                                     if (state.isSelectionMode) onToggleSelect(item.id)
-                                    else previewItem = item
+                                    else onPreviewStatus(item)
                                 },
                                 onLongPress = { onToggleSelect(item.id) },
                                 onSave = { onSaveItem(item) },
@@ -530,20 +537,6 @@ fun WhatsAppStatusTabContent(
                 }
             }
         }
-    }
-
-    previewItem?.let { current ->
-        val syncedItem = state.items.firstOrNull { it.id == current.id } ?: current
-        StatusPreviewDialog(
-            item = syncedItem,
-            isSaving = syncedItem.id in state.savingIds,
-            strings = strings,
-            onSave = { onSaveItem(syncedItem) },
-            onShare = { shareStatusItem(context, syncedItem) },
-            onRepost = { repostStatusToWhatsApp(context, syncedItem) },
-            onPlay = { openStatusExternally(context, syncedItem) },
-            onDismiss = { previewItem = null }
-        )
     }
 }
 
@@ -813,14 +806,11 @@ private fun StatusGridTile(
 }
 
 @Composable
-private fun StatusPreviewDialog(
+fun StatusPreviewOverlay(
     item: WhatsAppStatusItem,
     isSaving: Boolean,
     strings: AppStrings,
     onSave: () -> Unit,
-    onShare: () -> Unit,
-    onRepost: () -> Unit,
-    onPlay: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -832,22 +822,45 @@ private fun StatusPreviewDialog(
             .crossfade(true)
             .build()
     }
+    var isVideoPlaying by remember(item.uriString) { mutableStateOf(true) }
+    var videoViewRef by remember(item.uriString) { mutableStateOf<VideoView?>(null) }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    BackHandler(onBack = onDismiss)
+
+    LaunchedEffect(item.isVideo) {
+        if (item.isVideo) {
+            MiniAudioPlayer.pause()
+        }
+    }
+
+    if (item.isVideo) {
+        DisposableEffect(item.uriString) {
+            onDispose {
+                runCatching { videoViewRef?.stopPlayback() }
+                videoViewRef = null
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.96f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.94f))
-                .padding(16.dp)
+                .safeDrawingPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             // Top bar
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -862,8 +875,19 @@ private fun StatusPreviewDialog(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (item.isVideo) {
+                        IconButton(onClick = { openStatusExternally(context, item) }) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = strings.openExternallyMenu,
+                                tint = Color.White
+                            )
+                        }
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                    }
                 }
             }
 
@@ -871,45 +895,70 @@ private fun StatusPreviewDialog(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .align(Alignment.Center)
-                    .padding(vertical = 64.dp),
+                    .weight(1f)
+                    .padding(vertical = 12.dp),
                 contentAlignment = Alignment.Center
             ) {
-                AsyncImage(
-                    model = model,
-                    contentDescription = item.fileName,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 520.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                )
                 if (item.isVideo) {
-                    Surface(
-                        onClick = onPlay,
-                        shape = CircleShape,
-                        color = colors.emerald,
-                        modifier = Modifier.size(64.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.PlayArrow,
-                                contentDescription = strings.waPlayVideoBtn,
-                                tint = colors.onEmerald,
-                                modifier = Modifier.size(36.dp)
-                            )
+                    AndroidView(
+                        factory = { ctx ->
+                            VideoView(ctx).apply {
+                                videoViewRef = this
+                                setVideoURI(Uri.parse(item.uriString))
+                                setOnPreparedListener { mp ->
+                                    mp.isLooping = true
+                                    start()
+                                }
+                                setOnClickListener {
+                                    if (isPlaying) {
+                                        pause()
+                                        isVideoPlaying = false
+                                    } else {
+                                        start()
+                                        isVideoPlaying = true
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(18.dp))
+                    )
+                    if (!isVideoPlaying) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.55f),
+                            modifier = Modifier.size(60.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = strings.waPlayVideoBtn,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            }
                         }
                     }
+                } else {
+                    AsyncImage(
+                        model = model,
+                        contentDescription = item.fileName,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(18.dp))
+                    )
                 }
             }
 
-            // Bottom action buttons
+            // Bottom action buttons strictly inside safeDrawingPadding
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(top = 8.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 EmeraldGradientButton(
                     text = if (item.isSaved) strings.waSavedBadge else strings.waSaveBtn,
@@ -920,24 +969,30 @@ private fun StatusPreviewDialog(
                     modifier = Modifier.weight(1f)
                 )
                 OutlinedButton(
-                    onClick = onRepost,
+                    onClick = { repostStatusToWhatsApp(context, item) },
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.dp, colors.emeraldBorder),
-                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                     modifier = Modifier.height(48.dp)
                 ) {
-                    Icon(Icons.Default.Repeat, null, tint = colors.emerald, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(strings.waRepostBtn, color = colors.emerald, maxLines = 1)
+                    Icon(Icons.Default.Repeat, null, tint = colors.emerald, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = strings.waRepostBtn,
+                        color = colors.emerald,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
                 OutlinedButton(
-                    onClick = onShare,
+                    onClick = { shareStatusItem(context, item) },
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                    modifier = Modifier.height(48.dp)
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.size(48.dp)
                 ) {
-                    Icon(Icons.Default.Share, null, tint = Color.White, modifier = Modifier.size(17.dp))
+                    Icon(Icons.Default.Share, contentDescription = strings.shareFile, tint = Color.White, modifier = Modifier.size(18.dp))
                 }
             }
         }

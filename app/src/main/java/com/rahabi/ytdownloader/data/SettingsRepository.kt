@@ -4,13 +4,18 @@ import android.content.Context
 import com.rahabi.ytdownloader.model.AppLanguage
 import com.rahabi.ytdownloader.model.AppSettings
 import com.rahabi.ytdownloader.model.AudioBitrate
+import com.rahabi.ytdownloader.model.AudioFormat
 import com.rahabi.ytdownloader.model.DownloadMode
 import com.rahabi.ytdownloader.model.DownloadTask
+import com.rahabi.ytdownloader.model.FilenameTemplate
 import com.rahabi.ytdownloader.model.HistoryEntry
 import com.rahabi.ytdownloader.model.MediaPlatform
 import com.rahabi.ytdownloader.model.QualityPreset
 import com.rahabi.ytdownloader.model.SocialAccountPlatform
+import com.rahabi.ytdownloader.model.SpeedLimitOption
+import com.rahabi.ytdownloader.model.SubtitleLanguageMode
 import com.rahabi.ytdownloader.model.TaskStatus
+import com.rahabi.ytdownloader.model.ThemeMode
 import com.rahabi.ytdownloader.model.WhatsAppSource
 import com.rahabi.ytdownloader.model.YtDlpChannel
 import org.json.JSONArray
@@ -30,11 +35,20 @@ class SettingsRepository(context: Context) {
         val bitrate = prefs.getString(KEY_AUDIO_BITRATE, AudioBitrate.KBPS_320.name)
             ?.let { runCatching { AudioBitrate.valueOf(it) }.getOrNull() }
             ?: AudioBitrate.KBPS_320
+        val audioFormat = prefs.getString(KEY_AUDIO_FORMAT, AudioFormat.MP3.name)
+            ?.let { runCatching { AudioFormat.valueOf(it) }.getOrNull() }
+            ?: AudioFormat.MP3
         val lang = prefs.getString(KEY_LANG, AppLanguage.AR.name)
             ?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() }
             ?: AppLanguage.AR
         val subs = prefs.getBoolean(KEY_SUBTITLES, false)
+        val subtitleLang = prefs.getString(KEY_SUBTITLE_LANG, SubtitleLanguageMode.AR_EN.name)
+            ?.let { runCatching { SubtitleLanguageMode.valueOf(it) }.getOrNull() }
+            ?: SubtitleLanguageMode.AR_EN
         val dark = prefs.getBoolean(KEY_DARK_THEME, true)
+        val themeMode = prefs.getString(KEY_THEME_MODE_V2, null)
+            ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
+            ?: ThemeMode.SYSTEM
         val useCookies = prefs.getBoolean(KEY_USE_COOKIES, true)
         val channel = prefs.getString(KEY_YTDLP_CHANNEL, YtDlpChannel.NIGHTLY.name)
             ?.let { runCatching { YtDlpChannel.valueOf(it) }.getOrNull() }
@@ -44,20 +58,37 @@ class SettingsRepository(context: Context) {
         val wifiOnly = prefs.getBoolean(KEY_WIFI_ONLY, false)
         val clipboardAuto = prefs.getBoolean(KEY_CLIPBOARD_AUTO, true)
         val sponsorBlock = prefs.getBoolean(KEY_SPONSOR_BLOCK, false)
+        val speedLimit = prefs.getString(KEY_SPEED_LIMIT, SpeedLimitOption.UNLIMITED.name)
+            ?.let { runCatching { SpeedLimitOption.valueOf(it) }.getOrNull() }
+            ?: SpeedLimitOption.UNLIMITED
+        val filenameTemplate = prefs.getString(KEY_FILENAME_TEMPLATE, FilenameTemplate.TITLE.name)
+            ?.let { runCatching { FilenameTemplate.valueOf(it) }.getOrNull() }
+            ?: FilenameTemplate.TITLE
+        val autoRetry = prefs.getBoolean(KEY_AUTO_RETRY_RECONNECT, true)
+        val customSaveUri = prefs.getString(KEY_CUSTOM_SAVE_TREE_URI, null)?.takeIf { it.isNotBlank() }
+        val waAutoSave = prefs.getBoolean(KEY_WA_AUTO_SAVE, false)
         return AppSettings(
             defaultMode = mode,
             defaultQuality = quality,
             audioBitrate = bitrate,
+            audioFormat = audioFormat,
             includeSubtitles = subs,
+            subtitleLangMode = subtitleLang,
             language = lang,
-            darkTheme = dark,
+            darkTheme = themeMode != ThemeMode.LIGHT,
+            themeMode = themeMode,
             useCookies = useCookies,
             ytDlpChannel = channel,
             autoUpdateEngine = autoUpdateEngine,
             autoCheckAppUpdates = autoCheckAppUpdates,
             wifiOnlyDownloads = wifiOnly,
             clipboardAutoDetect = clipboardAuto,
-            sponsorBlockEnabled = sponsorBlock
+            sponsorBlockEnabled = sponsorBlock,
+            speedLimit = speedLimit,
+            filenameTemplate = filenameTemplate,
+            autoRetryOnReconnect = autoRetry,
+            customSaveTreeUri = customSaveUri,
+            waAutoSaveStatuses = waAutoSave
         )
     }
 
@@ -66,9 +97,13 @@ class SettingsRepository(context: Context) {
             .putString(KEY_MODE, settings.defaultMode.name)
             .putString(KEY_QUALITY, settings.defaultQuality.name)
             .putString(KEY_AUDIO_BITRATE, settings.audioBitrate.name)
+            .putString(KEY_AUDIO_FORMAT, settings.audioFormat.name)
             .putBoolean(KEY_SUBTITLES, settings.includeSubtitles)
+            .putString(KEY_SUBTITLE_LANG, settings.subtitleLangMode.name)
             .putString(KEY_LANG, settings.language.name)
-            .putBoolean(KEY_DARK_THEME, settings.darkTheme)
+            .putBoolean(KEY_DARK_THEME, settings.themeMode != ThemeMode.LIGHT)
+            .putString(KEY_THEME_MODE, settings.themeMode.name)
+            .putString(KEY_THEME_MODE_V2, settings.themeMode.name)
             .putBoolean(KEY_USE_COOKIES, settings.useCookies)
             .putString(KEY_YTDLP_CHANNEL, settings.ytDlpChannel.name)
             .putBoolean(KEY_AUTO_UPDATE_ENGINE, settings.autoUpdateEngine)
@@ -76,6 +111,14 @@ class SettingsRepository(context: Context) {
             .putBoolean(KEY_WIFI_ONLY, settings.wifiOnlyDownloads)
             .putBoolean(KEY_CLIPBOARD_AUTO, settings.clipboardAutoDetect)
             .putBoolean(KEY_SPONSOR_BLOCK, settings.sponsorBlockEnabled)
+            .putString(KEY_SPEED_LIMIT, settings.speedLimit.name)
+            .putString(KEY_FILENAME_TEMPLATE, settings.filenameTemplate.name)
+            .putBoolean(KEY_AUTO_RETRY_RECONNECT, settings.autoRetryOnReconnect)
+            .apply {
+                if (settings.customSaveTreeUri.isNullOrBlank()) remove(KEY_CUSTOM_SAVE_TREE_URI)
+                else putString(KEY_CUSTOM_SAVE_TREE_URI, settings.customSaveTreeUri)
+            }
+            .putBoolean(KEY_WA_AUTO_SAVE, settings.waAutoSaveStatuses)
             .apply()
     }
 
@@ -93,6 +136,28 @@ class SettingsRepository(context: Context) {
     fun isAutoCheckAppUpdatesEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_CHECK_APP_UPDATES, true)
 
     fun isSponsorBlockEnabled(): Boolean = prefs.getBoolean(KEY_SPONSOR_BLOCK, false)
+
+    fun isAutoRetryOnReconnectEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_RETRY_RECONNECT, true)
+
+    fun loadSpeedLimit(): SpeedLimitOption =
+        prefs.getString(KEY_SPEED_LIMIT, SpeedLimitOption.UNLIMITED.name)
+            ?.let { runCatching { SpeedLimitOption.valueOf(it) }.getOrNull() }
+            ?: SpeedLimitOption.UNLIMITED
+
+    fun loadFilenameTemplate(): FilenameTemplate =
+        prefs.getString(KEY_FILENAME_TEMPLATE, FilenameTemplate.TITLE.name)
+            ?.let { runCatching { FilenameTemplate.valueOf(it) }.getOrNull() }
+            ?: FilenameTemplate.TITLE
+
+    fun loadCustomSaveTreeUri(): String? =
+        prefs.getString(KEY_CUSTOM_SAVE_TREE_URI, null)?.takeIf { it.isNotBlank() }
+
+    fun saveCustomSaveTreeUri(uriString: String?) {
+        prefs.edit().apply {
+            if (uriString.isNullOrBlank()) remove(KEY_CUSTOM_SAVE_TREE_URI)
+            else putString(KEY_CUSTOM_SAVE_TREE_URI, uriString)
+        }.apply()
+    }
 
     fun saveAccountUserAgent(platform: SocialAccountPlatform, userAgent: String?) {
         prefs.edit().apply {
@@ -320,6 +385,13 @@ class SettingsRepository(context: Context) {
                             customFileName = o.optString("customFileName").takeIf { it.isNotBlank() },
                             clipStartSeconds = o.optLong("clipStartSeconds", -1L).takeIf { it >= 0L },
                             clipEndSeconds = o.optLong("clipEndSeconds", -1L).takeIf { it >= 0L },
+                            audioFormat = o.optString("audioFormat", AudioFormat.MP3.name)
+                                .let { runCatching { AudioFormat.valueOf(it) }.getOrNull() } ?: AudioFormat.MP3,
+                            splitByChapters = o.optBoolean("splitByChapters", false),
+                            subtitlesOnly = o.optBoolean("subtitlesOnly", false),
+                            subtitleLangMode = o.optString("subtitleLangMode", SubtitleLanguageMode.AR_EN.name)
+                                .let { runCatching { SubtitleLanguageMode.valueOf(it) }.getOrNull() } ?: SubtitleLanguageMode.AR_EN,
+                            autoRetryCount = o.optInt("autoRetryCount", 0),
                             createdAt = o.optLong("createdAt", System.currentTimeMillis())
                         )
                     )
@@ -363,6 +435,11 @@ class SettingsRepository(context: Context) {
                     put("customFileName", task.customFileName ?: "")
                     put("clipStartSeconds", task.clipStartSeconds ?: -1L)
                     put("clipEndSeconds", task.clipEndSeconds ?: -1L)
+                    put("audioFormat", task.audioFormat.name)
+                    put("splitByChapters", task.splitByChapters)
+                    put("subtitlesOnly", task.subtitlesOnly)
+                    put("subtitleLangMode", task.subtitleLangMode.name)
+                    put("autoRetryCount", task.autoRetryCount)
                     put("createdAt", task.createdAt)
                 }
             )
@@ -375,9 +452,13 @@ class SettingsRepository(context: Context) {
         private const val KEY_MODE = "default_mode"
         private const val KEY_QUALITY = "default_quality"
         private const val KEY_AUDIO_BITRATE = "audio_bitrate"
+        private const val KEY_AUDIO_FORMAT = "audio_format"
         private const val KEY_SUBTITLES = "include_subtitles"
+        private const val KEY_SUBTITLE_LANG = "subtitle_lang_mode"
         private const val KEY_LANG = "app_language"
         private const val KEY_DARK_THEME = "dark_theme"
+        private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_THEME_MODE_V2 = "theme_mode_v2"
         private const val KEY_USE_COOKIES = "use_social_cookies"
         private const val KEY_YTDLP_CHANNEL = "ytdlp_update_channel"
         private const val KEY_AUTO_UPDATE_ENGINE = "auto_update_engine"
@@ -385,6 +466,11 @@ class SettingsRepository(context: Context) {
         private const val KEY_WIFI_ONLY = "wifi_only_downloads"
         private const val KEY_CLIPBOARD_AUTO = "clipboard_auto_detect"
         private const val KEY_SPONSOR_BLOCK = "sponsor_block_enabled"
+        private const val KEY_SPEED_LIMIT = "speed_limit_option"
+        private const val KEY_FILENAME_TEMPLATE = "filename_template"
+        private const val KEY_AUTO_RETRY_RECONNECT = "auto_retry_on_reconnect"
+        private const val KEY_CUSTOM_SAVE_TREE_URI = "custom_save_tree_uri"
+        private const val KEY_WA_AUTO_SAVE = "wa_auto_save_statuses"
         private const val KEY_ACCOUNT_COUNT_PREFIX = "linked_cookie_count_"
         private const val KEY_ACCOUNT_TIME_PREFIX = "linked_cookie_time_"
         private const val KEY_ACCOUNT_UA_PREFIX = "linked_account_ua_"
