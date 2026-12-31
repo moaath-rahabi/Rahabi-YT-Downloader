@@ -553,6 +553,7 @@ class TestBuildShortcut(unittest.TestCase):
         self.assertEqual(len(exec_actions), 1)
         self.assertEqual(exec_actions[0]["openWindow"], "open")
         self.assertEqual(len(get_file_actions), 1)
+        self.assertTrue(get_file_actions[0].get("copyFile"))
         self.assertTrue(get_file_actions[0]["errorIfNotFound"])
 
         # Validate UTF-16 token string offsets

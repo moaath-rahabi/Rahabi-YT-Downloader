@@ -1,5 +1,21 @@
 # دليل تشغيل ومشاركة اختصار Rahabi Downloader للآيفون (`Apple Shortcuts + a-Shell mini`)
 
+## التثبيت السريع بضغطة واحدة (الموصى به — لجميع مستخدمي الآيفون)
+
+1. ثبّت تطبيق **`a-Shell mini`** المجاني من App Store:  
+   **https://apps.apple.com/app/a-shell-mini/id1543537943**
+2. افتح رابط الاختصار الرسمي على iCloud واضغط **Add Shortcut** (`إضافة الاختصار`):  
+   **https://www.icloud.com/shortcuts/4f728e34a9284caaa70bed24b4575559**
+3. افتح أي فيديو من YouTube أو Instagram أو TikTok أو Facebook أو X واضغط **مشاركة (`Share`)** ← اختر **`Rahabi Downloader`** ← اختر الجودة (`فيديو 1080p` / `فيديو 720p` / `صوت MP3`).
+
+> **ملاحظة:** في أول تشغيل فقط، يقوم الاختصار تلقائياً بتنزيل [`rahabi_ios.py`](rahabi_ios.py) وتثبيت `yt-dlp` بدون أي أوامر يدوية. وللتحديث مستقبلاً، شغّل الاختصار واختر **«تحديث»** بضغطة واحدة.
+>
+> **صفحة التحميل الرسمية (EN / عربي + رمز QR):** [moaath-rahabi.github.io/rahabi-downloader.html#ios](https://moaath-rahabi.github.io/rahabi-downloader.html#ios)
+
+---
+
+## أدلة المطورين والبناء اليدوي
+
 يتم بناء ملف الاختصار **`Rahabi-Downloader-unsigned.shortcut`** تلقائياً عبر GitHub Actions عند كل تحديث، وبصيغة Apple Binary Plist مطابقة تماماً لبنية `SW-DLT` وأوامر **`a-Shell mini`**.
 
 > **ملاحظة شفافة حول التوقيع (Signing):**  
@@ -39,7 +55,7 @@
 
 1. افتح **Shortcuts** ← **`+`** ← سمّ الاختصار **`Rahabi Downloader`** ← من **`i`** فعّل **Show in Share Sheet** (URLs, Safari web pages, Text).
 2. أضف **`If`** ← `Shortcut Input` **`begins with`** `rahabi_out/`.
-3. داخل الـ `If`: أضف **`a-Shell mini → Get File`** (`Shortcut Input`) ← ثم **`Share`** (لحفظ الفيديو في الصور أو MP3 في الملفات).
+3. داخل الـ `If`: أضف **`a-Shell mini → Get File`** (`Shortcut Input`) مع تفعيل خيار **`as a copy = ON`** (مهم على iOS 17.2/18/26 لتجنب توقف الاختصار، والسكربت يحفظ الملفات تلقائياً داخل `$SHORTCUTS/rahabi_out/` عند توفره) ← ثم **`Share`** (لحفظ الفيديو في الصور أو MP3 في الملفات).
 4. بعد **`Otherwise`**: أضف **`List`** بالعناصر:
    - `فيديو 1080p`
    - `فيديو 720p`
@@ -61,7 +77,7 @@
 ## نصائح إضافية (اختيارية)
 
 - **الستوري أو الفيديوهات الخاصة:** ضع ملف كوكيز Netscape باسم `rahabi_cookies.txt` داخل **`On My iPhone → a-Shell mini`** (`~/Documents/rahabi_cookies.txt`) وسيتعرف عليه السكربت تلقائياً محلياً.
-- **صيانة المساحة:** يحتفظ السكربت تلقائياً بآخر 3 ملفات فقط داخل `~/Documents/rahabi_out/`.
+- **صيانة المساحة:** يحتفظ السكربت تلقائياً بآخر 3 ملفات فقط داخل `$SHORTCUTS/rahabi_out/` (أو `~/Documents/rahabi_out/` كبديل).
 - **النسخة الكاملة من `a-Shell`:** لبناء الاختصار لنسخة `a-Shell` الكاملة بدلاً من `a-Shell mini`:
   ```bash
   python3 ios/build_shortcut.py --app full --output Rahabi-Downloader-unsigned.shortcut

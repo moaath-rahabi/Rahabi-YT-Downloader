@@ -280,6 +280,7 @@ def build_workflow(app_variant: str = "mini") -> Dict[str, Any]:
             {
                 "ShowWhenRun": False,
                 "UUID": u_got_file,
+                "copyFile": True,
                 "errorIfNotFound": True,
                 "fileName": token_string([output_ref(u_cb_file, "cbFile")]),
             },

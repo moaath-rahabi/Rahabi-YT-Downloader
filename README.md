@@ -26,6 +26,12 @@
     <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.rahabi.ytdownloader%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fmoaath-rahabi%2FRahabi-YT-Downloader%22%2C%22author%22%3A%22moaath-rahabi%22%2C%22name%22%3A%22Rahabi%20Downloader%22%2C%22preferredApkIndex%22%3A0%2C%22additionalSettings%22%3A%22%7B%5C%22includePrereleases%5C%22%3Afalse%2C%5C%22fallbackToOlderReleases%5C%22%3Atrue%2C%5C%22apkFilterRegEx%5C%22%3A%5C%22arm64%5C%22%7D%22%7D">
       <img src="https://img.shields.io/badge/Get_it_on-Obtainium-7E57C2?style=for-the-badge&logo=android&logoColor=white" alt="Get it on Obtainium" />
     </a>
+    <a href="https://moaath-rahabi.github.io/rahabi-downloader.html#ios">
+      <img src="https://img.shields.io/badge/iPhone_%2F_iOS-Shortcut_Guide-0a0f1e?style=for-the-badge&logo=apple&logoColor=white" alt="iPhone / iOS Shortcut Guide" />
+    </a>
+    <a href="https://www.icloud.com/shortcuts/4f728e34a9284caaa70bed24b4575559">
+      <img src="https://img.shields.io/badge/Add_iPhone_Shortcut-iCloud-3b82f6?style=for-the-badge&logo=icloud&logoColor=white" alt="Add iPhone Shortcut on iCloud" />
+    </a>
   </p>
 </div>
 
@@ -78,6 +84,9 @@ YouTube · Facebook · Instagram (Reels, Videos, Photos & Carousels) · TikTok �
 
 Since Apple App Store Guideline 5.2.3 prohibits third-party video downloaders, Rahabi Downloader supports iPhone and iPad using **Apple Shortcuts** paired with the free App Store app **`a-Shell mini`** (`Python 3` + `FFmpeg` running locally on-device — zero server cost, zero `$99/year` developer fee):
 
+- **1-Tap Official iCloud Shortcut:** [Add Rahabi Downloader on iCloud](https://www.icloud.com/shortcuts/4f728e34a9284caaa70bed24b4575559)
+- **Required Free Companion App (App Store):** [Install `a-Shell mini`](https://apps.apple.com/app/a-shell-mini/id1543537943)
+- **Official iPhone Download & Setup Page (EN / عربي + QR):** [moaath-rahabi.github.io/rahabi-downloader.html#ios](https://moaath-rahabi.github.io/rahabi-downloader.html#ios)
 - **Auto-Built Apple Shortcut (Unsigned Binary Plist):** [`Rahabi-Downloader-unsigned.shortcut`](https://github.com/moaath-rahabi/Rahabi-YT-Downloader/releases/download/ios-shortcut/Rahabi-Downloader-unsigned.shortcut) — built and tested in CI (`.github/workflows/sign-ios-shortcut.yml`, published as prerelease `ios-shortcut` so Android `/releases/latest` stays unchanged). Apple's `shortcuts sign --mode anyone` requires an iCloud-signed macOS session (or optional `ROUTINEHUB_API_KEY` secret):
   ```bash
   shortcuts sign --mode anyone --input Rahabi-Downloader-unsigned.shortcut --output Rahabi-Downloader.shortcut
