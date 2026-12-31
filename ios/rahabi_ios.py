@@ -28,7 +28,7 @@ import webbrowser
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-SCRIPT_VERSION = "1.3.0"
+SCRIPT_VERSION = "1.3.1"
 RAW_SCRIPT_URL = (
     "https://raw.githubusercontent.com/moaath-rahabi/Rahabi-YT-Downloader/main/ios/rahabi_ios.py"
 )
@@ -684,7 +684,16 @@ def _enrich_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _resolve_default_out_dir() -> Path:
-    """Use ~/Documents/rahabi_out when ~/Documents exists (iOS a-Shell mini), else cwd/rahabi_out."""
+    """Prefer a-Shell's shared $SHORTCUTS App Group dir so GetFileIntent finds outputs."""
+    shortcuts_env = os.environ.get("SHORTCUTS", "").strip()
+    if shortcuts_env:
+        shortcuts_dir = Path(shortcuts_env).expanduser()
+        try:
+            shortcuts_dir.mkdir(parents=True, exist_ok=True)
+            if shortcuts_dir.is_dir():
+                return shortcuts_dir / OUT_DIR_NAME
+        except OSError:
+            pass
     docs_dir = Path.home() / "Documents"
     if docs_dir.is_dir():
         return docs_dir / OUT_DIR_NAME

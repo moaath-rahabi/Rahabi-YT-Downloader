@@ -320,7 +320,7 @@ class TestCleanupAndMain(unittest.TestCase):
 
             self.assertTrue(payload["ok"])
             self.assertEqual(payload["client"], "mediaconnect")
-            self.assertEqual(payload["version"], "1.3.0")
+            self.assertEqual(payload["version"], "1.3.1")
             self.assertEqual(len(calls), 2)
 
     def test_run_download_all_strategies_fail_includes_raw_error(self) -> None:
@@ -558,6 +558,27 @@ class TestBuildShortcut(unittest.TestCase):
         # Validate UTF-16 token string offsets
         attachments_checked = self._validate_token_strings(wf)
         self.assertGreaterEqual(attachments_checked, 5)
+
+
+class TestDefaultOutDir(unittest.TestCase):
+    def test_prefers_shortcuts_env_dir_when_set(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            shortcuts_dir = Path(tmp) / "shared_shortcuts"
+            with mock.patch.dict(os.environ, {"SHORTCUTS": str(shortcuts_dir)}, clear=False):
+                resolved = rahabi_ios._resolve_default_out_dir()
+                self.assertEqual(resolved, shortcuts_dir / rahabi_ios.OUT_DIR_NAME)
+                self.assertTrue(shortcuts_dir.is_dir())
+
+    def test_falls_back_when_shortcuts_env_unset(self) -> None:
+        with tempfile.TemporaryDirectory() as fake_home:
+            docs_dir = Path(fake_home) / "Documents"
+            docs_dir.mkdir()
+            env = {k: v for k, v in os.environ.items() if k != "SHORTCUTS"}
+            with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(
+                Path, "home", return_value=Path(fake_home)
+            ):
+                resolved = rahabi_ios._resolve_default_out_dir()
+                self.assertEqual(resolved, docs_dir / rahabi_ios.OUT_DIR_NAME)
 
 
 if __name__ == "__main__":
