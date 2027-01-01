@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -86,6 +87,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
+import coil.decode.VideoFrameDecoder
 import coil.request.ImageRequest
 import coil.request.videoFrameMillis
 import com.rahabi.ytdownloader.engine.WhatsAppStatusStore
@@ -613,10 +615,16 @@ private fun StatusGridTile(
     val model = remember(item.uriString, item.isVideo) {
         ImageRequest.Builder(context)
             .data(Uri.parse(item.uriString))
-            .apply { if (item.isVideo) videoFrameMillis(500L) }
+            .apply {
+                if (item.isVideo) {
+                    decoderFactory(VideoFrameDecoder.Factory())
+                    videoFrameMillis(500L)
+                }
+            }
             .crossfade(true)
             .build()
     }
+    var thumbLoaded by remember(item.uriString, item.isVideo) { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -638,10 +646,22 @@ private fun StatusGridTile(
                 onLongClick = onLongPress
             )
     ) {
+        if (!thumbLoaded) {
+            Icon(
+                imageVector = if (item.isVideo) Icons.Default.PlayArrow else Icons.Default.Image,
+                contentDescription = null,
+                tint = colors.emerald.copy(alpha = 0.7f),
+                modifier = Modifier
+                    .size(32.dp)
+                    .align(Alignment.Center)
+            )
+        }
         AsyncImage(
             model = model,
             contentDescription = item.fileName,
             contentScale = ContentScale.Crop,
+            onSuccess = { thumbLoaded = true },
+            onError = { thumbLoaded = false },
             modifier = Modifier.fillMaxSize()
         )
 

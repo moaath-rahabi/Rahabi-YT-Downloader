@@ -60,6 +60,9 @@ class TestExtractUrlAndPlatform(unittest.TestCase):
             "https://www.reddit.com/r/videos/comments/abc/": "Reddit",
             "https://vimeo.com/123456": "Vimeo",
             "https://soundcloud.com/artist/track": "SoundCloud",
+            "https://www.threads.com/share/HiAJGjtgp": "Threads",
+            "https://www.threads.net/@zuck/post/DhBo9uzkuuy": "Threads",
+            "https://fxtwitter.com/user/status/123": "X / Twitter",
             "https://example.com/video.mp4": "Web",
         }
         for url, expected in cases.items():
@@ -161,6 +164,9 @@ class TestBuildYtDlpArgs(unittest.TestCase):
 
         ig = rahabi_ios._get_download_strategies("Instagram", has_cookies=False)
         self.assertEqual(ig, [("default", None)])
+
+        x_strats = rahabi_ios._get_download_strategies("X / Twitter", has_cookies=False)
+        self.assertEqual(x_strats, [("default", None), ("syndication", "twitter:api=syndication")])
 
     def test_no_trim_filenames_and_uses_paths_flag_for_long_ios_dir(self) -> None:
         ios_dir = Path("/private/var/mobile/Containers/Data/Application/55A4EB38-B38B-49B8-A771-51101EF2FFFF/Documents/rahabi_out")
@@ -320,7 +326,7 @@ class TestCleanupAndMain(unittest.TestCase):
 
             self.assertTrue(payload["ok"])
             self.assertEqual(payload["client"], "mediaconnect")
-            self.assertEqual(payload["version"], "1.3.1")
+            self.assertEqual(payload["version"], "1.3.2")
             self.assertEqual(len(calls), 2)
 
     def test_run_download_all_strategies_fail_includes_raw_error(self) -> None:
@@ -580,6 +586,50 @@ class TestDefaultOutDir(unittest.TestCase):
             ):
                 resolved = rahabi_ios._resolve_default_out_dir()
                 self.assertEqual(resolved, docs_dir / rahabi_ios.OUT_DIR_NAME)
+
+
+class TestThreadsAndTwitterFallbacks(unittest.TestCase):
+    def test_parse_threads_video_from_html(self) -> None:
+        html = (
+            '<script type="application/json">'
+            '{"post":{"code":"DhBo9uzkuuy","video_versions":['
+            '{"width":640,"height":480,"url":"https://cdn.example.com/480.mp4"},'
+            '{"width":960,"height":720,"url":"https://cdn.example.com/720.mp4"}]}}'
+            '</script>'
+        )
+        self.assertEqual(
+            rahabi_ios._parse_threads_video_from_html(html, "DhBo9uzkuuy"),
+            "https://cdn.example.com/720.mp4",
+        )
+
+    def test_parse_fxtwitter_video_url_picks_highest_bitrate(self) -> None:
+        fx = json.dumps({
+            "code": 200,
+            "tweet": {
+                "media": {
+                    "videos": [{
+                        "url": "https://video.twimg.com/fallback.mp4",
+                        "variants": [
+                            {"content_type": "application/x-mpegURL", "bitrate": 0, "url": "https://video.twimg.com/a.m3u8"},
+                            {"content_type": "video/mp4", "bitrate": 500000, "url": "https://video.twimg.com/lo.mp4"},
+                            {"content_type": "video/mp4", "bitrate": 2100000, "url": "https://video.twimg.com/hi.mp4"},
+                        ],
+                    }]
+                }
+            },
+        })
+        self.assertEqual(rahabi_ios._parse_fxtwitter_video_url(fx, 1), "https://video.twimg.com/hi.mp4")
+
+    def test_format_error_message_for_x_bounced(self) -> None:
+        msg = rahabi_ios._format_error_message("ERROR: [twitter] 123: Bounced", "X / Twitter")
+        self.assertIn("X", msg)
+        self.assertIn("bounced", msg.lower())
+
+    def test_extract_tweet_id_and_index(self) -> None:
+        self.assertEqual(
+            rahabi_ios._extract_tweet_id_and_index("https://x.com/NajatAlMeev4kr/status/2137300138364383406/video/1"),
+            ("2137300138364383406", 1),
+        )
 
 
 if __name__ == "__main__":

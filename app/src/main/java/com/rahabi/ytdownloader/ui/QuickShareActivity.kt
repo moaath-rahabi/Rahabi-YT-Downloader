@@ -198,6 +198,7 @@ class QuickShareActivity : ComponentActivity() {
             id = UUID.randomUUID().toString(),
             url = url,
             title = title,
+            thumbnailUrl = YtDlpEngine.quickThumbnailUrlFor(url),
             mode = mode,
             quality = quality,
             qualityLabel = qualityLabel,

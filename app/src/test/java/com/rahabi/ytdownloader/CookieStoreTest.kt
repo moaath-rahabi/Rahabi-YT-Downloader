@@ -40,9 +40,14 @@ class CookieStoreTest {
         assertFalse(CookieStore.hasAuthCookies(SocialAccountPlatform.FACEBOOK, mapOf("xs" to "tok")))
         assertTrue(CookieStore.hasAuthCookies(SocialAccountPlatform.FACEBOOK, mapOf("c_user" to "123", "xs" to "tok")))
 
-        // X / Twitter requires auth_token
-        assertTrue(CookieStore.hasAuthCookies(SocialAccountPlatform.TWITTER_X, mapOf("auth_token" to "x_tok")))
+        // X / Twitter requires both auth_token and ct0
+        assertFalse(CookieStore.hasAuthCookies(SocialAccountPlatform.TWITTER_X, mapOf("auth_token" to "x_tok")))
         assertFalse(CookieStore.hasAuthCookies(SocialAccountPlatform.TWITTER_X, mapOf("ct0" to "csrf")))
+        assertTrue(CookieStore.hasAuthCookies(SocialAccountPlatform.TWITTER_X, mapOf("auth_token" to "x_tok", "ct0" to "csrf")))
+
+        // Threads requires sessionid
+        assertTrue(CookieStore.hasAuthCookies(SocialAccountPlatform.THREADS, mapOf("sessionid" to "th_tok")))
+        assertFalse(CookieStore.hasAuthCookies(SocialAccountPlatform.THREADS, mapOf("csrftoken" to "csrf")))
 
         // TikTok accepts any of sessionid, sid_tt, uid_tt
         assertTrue(CookieStore.hasAuthCookies(SocialAccountPlatform.TIKTOK, mapOf("sid_tt" to "tt123")))
@@ -97,6 +102,7 @@ class CookieStoreTest {
         assertEquals(SocialAccountPlatform.INSTAGRAM, CookieStore.platformForMedia(MediaPlatform.INSTAGRAM))
         assertEquals(SocialAccountPlatform.FACEBOOK, CookieStore.platformForMedia(MediaPlatform.FACEBOOK))
         assertEquals(SocialAccountPlatform.TWITTER_X, CookieStore.platformForMedia(MediaPlatform.TWITTER_X))
+        assertEquals(SocialAccountPlatform.THREADS, CookieStore.platformForMedia(MediaPlatform.THREADS))
         assertEquals(SocialAccountPlatform.TIKTOK, CookieStore.platformForMedia(MediaPlatform.TIKTOK))
         assertNull(CookieStore.platformForMedia(MediaPlatform.YOUTUBE))
         assertNull(CookieStore.platformForMedia(MediaPlatform.VIMEO))

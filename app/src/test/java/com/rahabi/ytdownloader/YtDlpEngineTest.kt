@@ -600,4 +600,68 @@ class YtDlpEngineTest {
         assertFalse(empty.hasPrevious)
         assertFalse(empty.hasNext)
     }
+
+    @Test
+    fun detectPlatform_recognizesThreadsAndXFallbackHosts() {
+        assertEquals(MediaPlatform.THREADS, YtDlpEngine.detectPlatform("https://www.threads.com/share/HiAJGjtgp"))
+        assertEquals(MediaPlatform.THREADS, YtDlpEngine.detectPlatform("https://www.threads.net/@zuck/post/DhBo9uzkuuy"))
+        assertEquals(MediaPlatform.TWITTER_X, YtDlpEngine.detectPlatform("https://fxtwitter.com/user/status/123"))
+        assertEquals(MediaPlatform.TWITTER_X, YtDlpEngine.detectPlatform("https://vxtwitter.com/user/status/123"))
+        assertEquals(MediaPlatform.TWITTER_X, YtDlpEngine.detectPlatform("https://fixupx.com/user/status/123"))
+    }
+
+    @Test
+    fun isAuthRequiredError_and_formatFriendlyError_handleXAndThreads() {
+        assertTrue(YtDlpEngine.isAuthRequiredError("ERROR: [twitter] 2137300138364383406: Bounced"))
+        assertTrue(YtDlpEngine.isAuthRequiredError("TweetUnavailable: reason Bounced"))
+        assertTrue(YtDlpEngine.isAuthRequiredError("Threads login required — this post is restricted to certain audiences."))
+        assertTrue(YtDlpEngine.isAuthRequiredError("This content isn't available to everyone"))
+
+        val xAr = YtDlpEngine.formatFriendlyError("ERROR: [twitter] 123: Bounced", MediaPlatform.TWITTER_X, isArabic = true)
+        assertTrue(xAr.contains("X"))
+        assertTrue(YtDlpEngine.isAuthRequiredError(xAr))
+
+        val xEn = YtDlpEngine.formatFriendlyError("ERROR: [twitter] 123: Bounced", MediaPlatform.TWITTER_X, isArabic = false)
+        assertTrue(xEn.contains("X"))
+        assertTrue(YtDlpEngine.isAuthRequiredError(xEn))
+
+        val thAr = YtDlpEngine.formatFriendlyError("Threads login required — restricted", MediaPlatform.THREADS, isArabic = true)
+        assertTrue(thAr.contains("Threads"))
+        assertTrue(YtDlpEngine.isAuthRequiredError(thAr))
+
+        val genClean = YtDlpEngine.formatFriendlyError(
+            "WARNING: [generic] Falling back on generic information extractor\nERROR: Unsupported URL: https://example.com",
+            MediaPlatform.OTHER,
+            isArabic = false
+        )
+        assertEquals("ERROR: Unsupported URL: https://example.com", genClean)
+    }
+
+    @Test
+    fun extractYouTubeVideoId_and_quickThumbnailUrlFor_parseAllFormats() {
+        assertEquals("dQw4w9WgXcQ", YtDlpEngine.extractYouTubeVideoId("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123"))
+        assertEquals("dQw4w9WgXcQ", YtDlpEngine.extractYouTubeVideoId("https://youtu.be/dQw4w9WgXcQ?si=abc"))
+        assertEquals("dQw4w9WgXcQ", YtDlpEngine.extractYouTubeVideoId("https://www.youtube.com/shorts/dQw4w9WgXcQ"))
+        assertEquals("dQw4w9WgXcQ", YtDlpEngine.extractYouTubeVideoId("https://www.youtube.com/live/dQw4w9WgXcQ?feature=share"))
+        assertEquals("dQw4w9WgXcQ", YtDlpEngine.extractYouTubeVideoId("https://www.youtube.com/embed/dQw4w9WgXcQ"))
+        assertNull(YtDlpEngine.extractYouTubeVideoId("https://www.instagram.com/reel/Cxyz123/"))
+        assertNull(YtDlpEngine.extractYouTubeVideoId("https://www.youtube.com/playlist?list=PL123"))
+
+        assertEquals(
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+            YtDlpEngine.quickThumbnailUrlFor("https://youtu.be/dQw4w9WgXcQ")
+        )
+        assertNull(YtDlpEngine.quickThumbnailUrlFor("https://x.com/user/status/123"))
+    }
+
+    @Test
+    fun isRawUrlPlaceholderTitle_detectsRawUrlsAndPreservesRealTitles() {
+        val url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&feature=shared"
+        assertTrue(YtDlpEngine.isRawUrlPlaceholderTitle("", url))
+        assertTrue(YtDlpEngine.isRawUrlPlaceholderTitle(url, url))
+        assertTrue(YtDlpEngine.isRawUrlPlaceholderTitle(url.substringAfter("://").take(64), url))
+        assertTrue(YtDlpEngine.isRawUrlPlaceholderTitle("https://youtu.be/dQw4w9WgXcQ", url))
+        assertTrue(YtDlpEngine.isRawUrlPlaceholderTitle("http://example.com/v", url))
+        assertFalse(YtDlpEngine.isRawUrlPlaceholderTitle("Demo Coding Session", url))
+    }
 }

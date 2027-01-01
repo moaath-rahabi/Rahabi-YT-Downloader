@@ -373,6 +373,31 @@ class DownloadService : Service() {
         persistQueue()
 
         val savedCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val metaBackfillJob: Job? = if (
+            task.thumbnailUrl.isNullOrBlank() ||
+            YtDlpEngine.isRawUrlPlaceholderTitle(task.title, task.url)
+        ) {
+            serviceScope.launch {
+                val quick = runCatching { YtDlpEngine.fetchQuickOEmbedPreview(task.url) }.getOrNull()
+                    ?: return@launch
+                DownloadStateHolder.updateTask(task.id) { current ->
+                    val nextThumb = current.thumbnailUrl?.takeIf { it.isNotBlank() }
+                        ?: quick.thumbnailUrl?.takeIf { it.isNotBlank() }
+                    val nextTitle = if (
+                        YtDlpEngine.isRawUrlPlaceholderTitle(current.title, current.url) &&
+                        quick.title.isNotBlank()
+                    ) {
+                        quick.title
+                    } else {
+                        current.title
+                    }
+                    current.copy(title = nextTitle, thumbnailUrl = nextThumb)
+                }
+                persistQueue()
+            }
+        } else {
+            null
+        }
 
         try {
             val savedItems = YtDlpEngine.downloadTask(
@@ -380,10 +405,27 @@ class DownloadService : Service() {
                 task = task,
                 onFileSaved = { item ->
                     val count = savedCount.incrementAndGet()
-                    recordSavedItem(task, item)
+                    val latestTask = DownloadStateHolder.tasks.value.firstOrNull { it.id == task.id } ?: task
+                    recordSavedItem(latestTask, item)
                     if (task.mode == DownloadMode.PLAYLIST || task.directMediaUrls.size > 1) {
                         DownloadStateHolder.appendLog("Saved item #$count: ${item.fileName}")
                     }
+                },
+                onMetadataResolved = { resolvedTitle, resolvedThumb ->
+                    DownloadStateHolder.updateTask(task.id) { current ->
+                        val nextThumb = current.thumbnailUrl?.takeIf { it.isNotBlank() }
+                            ?: resolvedThumb?.takeIf { it.isNotBlank() }
+                        val nextTitle = if (
+                            YtDlpEngine.isRawUrlPlaceholderTitle(current.title, current.url) &&
+                            !resolvedTitle.isNullOrBlank()
+                        ) {
+                            resolvedTitle
+                        } else {
+                            current.title
+                        }
+                        current.copy(title = nextTitle, thumbnailUrl = nextThumb)
+                    }
+                    persistQueue()
                 }
             ) { progress, eta, line ->
                 val (sizeText, speedText) = YtDlpEngine.parseProgressMetrics(line)
@@ -477,6 +519,13 @@ class DownloadService : Service() {
 
             DownloadStateHolder.updateTask(task.id) {
                 it.copy(
+                    title = if (YtDlpEngine.isRawUrlPlaceholderTitle(it.title, it.url) && lastSaved.title.isNotBlank()) {
+                        lastSaved.title
+                    } else {
+                        it.title
+                    },
+                    thumbnailUrl = it.thumbnailUrl?.takeIf { u -> u.isNotBlank() }
+                        ?: YtDlpEngine.quickThumbnailUrlFor(it.url),
                     status = TaskStatus.COMPLETED,
                     progress = 100f,
                     etaSeconds = 0L,
@@ -530,11 +579,13 @@ class DownloadService : Service() {
                     DownloadStateHolder.removeTask(task.id)
                 }
                 else -> {
-                    val msg = t.message ?: "Download failed"
+                    val isArabic = repo.loadSettings().language == com.rahabi.ytdownloader.model.AppLanguage.AR
+                    val rawMsg = t.message ?: "Download failed"
+                    val msg = YtDlpEngine.formatFriendlyError(rawMsg, task.platform, isArabic)
                     val displayMsg = if (partialCount > 0) "$msg ($partialCount saved in Library)" else msg
                     val willAutoRetry = repo.isAutoRetryOnReconnectEnabled() &&
                         task.autoRetryCount < MAX_AUTO_RETRIES &&
-                        isNetworkRetryableError(msg)
+                        isNetworkRetryableError(rawMsg)
                     val retryNote = if (willAutoRetry) " · Will auto-retry on reconnect" else ""
                     DownloadStateHolder.updateTask(task.id) {
                         it.copy(
@@ -550,6 +601,7 @@ class DownloadService : Service() {
             }
             persistQueue()
         } finally {
+            metaBackfillJob?.cancel()
             currentTaskId = null
         }
     }
@@ -815,7 +867,8 @@ class DownloadService : Service() {
             mimeType = item.mimeType,
             mode = task.mode,
             timestampMillis = System.currentTimeMillis(),
-            thumbnailUrl = task.thumbnailUrl,
+            thumbnailUrl = task.thumbnailUrl?.takeIf { it.isNotBlank() }
+                ?: YtDlpEngine.quickThumbnailUrlFor(task.url),
             qualityLabel = task.qualityLabel,
             fileSizeBytes = item.fileSizeBytes,
             durationSeconds = task.durationSeconds,

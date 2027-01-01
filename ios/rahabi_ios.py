@@ -28,7 +28,7 @@ import webbrowser
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-SCRIPT_VERSION = "1.3.1"
+SCRIPT_VERSION = "1.3.2"
 RAW_SCRIPT_URL = (
     "https://raw.githubusercontent.com/moaath-rahabi/Rahabi-YT-Downloader/main/ios/rahabi_ios.py"
 )
@@ -63,7 +63,8 @@ _PLATFORM_RULES: Tuple[Tuple[Tuple[str, ...], str], ...] = (
     (("instagram.com", "instagr.am"), "Instagram"),
     (("tiktok.com", "vm.tiktok.com", "vt.tiktok.com"), "TikTok"),
     (("facebook.com", "fb.watch", "fb.com"), "Facebook"),
-    (("x.com", "twitter.com", "t.co"), "X / Twitter"),
+    (("x.com", "twitter.com", "t.co", "fxtwitter.com", "vxtwitter.com", "fixupx.com", "fixvx.com"), "X / Twitter"),
+    (("threads.com", "threads.net"), "Threads"),
     (("reddit.com", "redd.it"), "Reddit"),
     (("vimeo.com",), "Vimeo"),
     (("soundcloud.com",), "SoundCloud"),
@@ -539,23 +540,223 @@ def _extract_error_tail(raw_err: str) -> str:
     return chosen[:260]
 
 
+def _load_netscape_cookie_header(cookies_path: Optional[Path], domains: Tuple[str, ...]) -> str:
+    """Read matching Netscape cookie entries into a Cookie HTTP header."""
+    if cookies_path is None:
+        return ""
+    try:
+        pairs: Dict[str, str] = {}
+        for line in cookies_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            s = line.strip()
+            if not s or s.startswith("#"):
+                continue
+            cols = s.split("\t")
+            if len(cols) >= 7:
+                dom = cols[0].lower()
+                if any(dom == d or dom.endswith(d) for d in domains):
+                    pairs[cols[5].strip()] = cols[6].strip()
+        return "; ".join(f"{k}={v}" for k, v in pairs.items() if k and v)
+    except OSError:
+        return ""
+
+
+def _parse_threads_video_from_html(html: str, expected_shortcode: Optional[str]) -> Optional[str]:
+    """Extract the highest-resolution direct video URL from Threads SSR JSON blocks."""
+    exact: List[Tuple[int, str]] = []
+    fallback: List[Tuple[int, str]] = []
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            code = str(node.get("code") or "").strip()
+            vv = node.get("video_versions")
+            if isinstance(vv, list) and vv:
+                best: Optional[Tuple[int, str]] = None
+                for item in vv:
+                    if isinstance(item, dict) and str(item.get("url", "")).startswith("http"):
+                        area = int(item.get("width") or 0) * int(item.get("height") or 0)
+                        if best is None or area > best[0]:
+                            best = (area, str(item["url"]))
+                if best is not None:
+                    if expected_shortcode and code == expected_shortcode:
+                        exact.append(best)
+                    elif not expected_shortcode and code:
+                        fallback.append(best)
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for it in node:
+                walk(it)
+
+    for m in re.finditer(r'<script[^>]*type=["\']application/json["\'][^>]*>(.*?)</script>', html, re.S | re.I):
+        body = m.group(1).strip()
+        if not body.startswith("{") or "video_versions" not in body:
+            continue
+        if expected_shortcode and expected_shortcode not in body:
+            continue
+        try:
+            walk(json.loads(body))
+        except Exception:
+            continue
+        if exact:
+            break
+
+    candidates = exact or fallback
+    if not candidates:
+        return None
+    candidates.sort(key=lambda pair: pair[0], reverse=True)
+    return candidates[0][1]
+
+
+def _resolve_threads_direct_url(url: str, cookies_path: Optional[Path] = None) -> Tuple[Optional[str], Optional[str]]:
+    """Resolve a Threads share or post URL to a direct MP4 URL. Returns (video_url, error_message)."""
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+            return None
+
+    target_url = url.strip()
+    if re.search(r"threads\.(?:com|net)/share/[A-Za-z0-9_-]+", target_url, re.I):
+        try:
+            opener = urllib.request.build_opener(_NoRedirect)
+            req = urllib.request.Request(target_url, headers={"User-Agent": "curl/8.4.0"})
+            opener.open(req, timeout=10)
+        except urllib.error.HTTPError as exc:
+            loc = exc.headers.get("Location") if exc.headers else None
+            if loc and loc.startswith("http"):
+                target_url = loc
+
+    canonical = target_url.split("?", 1)[0].split("#", 1)[0].rstrip("/")
+    canonical = re.sub(r"^https?://(?:www\.)?threads\.net", "https://www.threads.com", canonical, flags=re.I)
+    sc_match = re.search(r"threads\.(?:com|net)/(?:@[^/]+/)?(?:post|t)/([A-Za-z0-9_-]{5,})", canonical, re.I)
+    shortcode = sc_match.group(1) if sc_match else None
+
+    cookie_hdr = _load_netscape_cookie_header(cookies_path, (".threads.com", ".threads.net"))
+    header_attempts: List[Dict[str, str]] = []
+    base_hdrs = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Site": "none",
+    }
+    if cookie_hdr:
+        header_attempts.append({**base_hdrs, "Cookie": cookie_hdr})
+    header_attempts.append(base_hdrs)
+
+    last_html = ""
+    for hdrs in header_attempts:
+        try:
+            with urllib.request.urlopen(urllib.request.Request(canonical, headers=hdrs), timeout=15) as resp:
+                html = resp.read().decode("utf-8", errors="replace")
+            last_html = html
+            vid_url = _parse_threads_video_from_html(html, shortcode)
+            if vid_url:
+                return vid_url, None
+        except Exception:
+            continue
+
+    low = last_html.lower()
+    if any(k in low for k in ("this content isn't available to everyone", "restricted to certain audiences", "login_required", "noindex,noimageindex")):
+        return None, (
+            "هذا المنشور على Threads مقيّد لفئة معينة من الجمهور ويتطلب تسجيل دخول "
+            f"(ضع ملف {DEFAULT_COOKIES_NAME} في ~/Documents). / Threads post requires login."
+        )
+    return None, "لم يتم العثور على فيديو متاح في رابط Threads هذا. / No downloadable video found in this Threads post."
+
+
+def _extract_tweet_id_and_index(url: str) -> Tuple[Optional[str], Optional[int]]:
+    """Extract tweet numeric ID and optional 1-based video index from an X / Twitter URL."""
+    m = re.search(
+        r"(?:x\.com|twitter\.com|fxtwitter\.com|vxtwitter\.com|fixupx\.com|fixvx\.com)/(?:[^/]+/)?status/(\d+)(?:/(?:video|photo)/(\d+))?",
+        url,
+        re.I,
+    )
+    if not m:
+        return None, None
+    idx = int(m.group(2)) if m.group(2) else None
+    return m.group(1), idx
+
+
+def _parse_fxtwitter_video_url(json_str: str, media_index: Optional[int] = None) -> Optional[str]:
+    """Extract highest-bitrate MP4 URL from api.fxtwitter.com JSON response."""
+    try:
+        data = json.loads(json_str)
+    except Exception:
+        return None
+    if data.get("code") != 200:
+        return None
+    videos = ((data.get("tweet") or {}).get("media") or {}).get("videos") or []
+    if not videos:
+        return None
+    chosen_idx = max(0, min((media_index or 1) - 1, len(videos) - 1))
+    vobj = videos[chosen_idx]
+    variants = [
+        vr for vr in (vobj.get("variants") or [])
+        if isinstance(vr, dict) and str(vr.get("content_type", "")).lower() == "video/mp4" and str(vr.get("url", "")).startswith("http")
+    ]
+    if variants:
+        variants.sort(key=lambda vr: int(vr.get("bitrate") or 0), reverse=True)
+        return str(variants[0]["url"])
+    direct = str(vobj.get("url") or "")
+    return direct if direct.startswith("http") else None
+
+
+def _resolve_twitter_fallback_url(url: str) -> Optional[str]:
+    """Fallback resolver for X / Twitter videos via FxTwitter / VxTwitter public JSON APIs."""
+    tweet_id, media_idx = _extract_tweet_id_and_index(url)
+    if not tweet_id:
+        return None
+    ua_hdrs = {
+        "User-Agent": f"RahabiDownloader-iOS/{SCRIPT_VERSION}",
+        "Accept": "application/json",
+    }
+    try:
+        with urllib.request.urlopen(urllib.request.Request(f"https://api.fxtwitter.com/i/status/{tweet_id}", headers=ua_hdrs), timeout=10) as resp:
+            if 200 <= resp.status < 300:
+                found = _parse_fxtwitter_video_url(resp.read().decode("utf-8", errors="replace"), media_idx)
+                if found:
+                    return found
+    except Exception:
+        pass
+    try:
+        with urllib.request.urlopen(urllib.request.Request(f"https://api.vxtwitter.com/i/status/{tweet_id}", headers=ua_hdrs), timeout=10) as resp:
+            if 200 <= resp.status < 300:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                vids = [m for m in (data.get("media_extended") or []) if m.get("type") in ("video", "gif") and str(m.get("url", "")).startswith("http")]
+                if vids:
+                    chosen_idx = max(0, min((media_idx or 1) - 1, len(vids) - 1))
+                    return str(vids[chosen_idx]["url"])
+    except Exception:
+        pass
+    return None
+
+
 def _get_download_strategies(platform: str, has_cookies: bool) -> List[Tuple[str, Optional[str]]]:
     """Return ordered (strategy_name, extractor_args) fallback strategies for a platform."""
-    if platform != "YouTube":
-        return [("default", None)]
-    if has_cookies:
+    if platform == "YouTube":
+        if has_cookies:
+            return [
+                ("default", None),
+                ("tv_embedded", "youtube:player_client=tv_embedded"),
+                ("mediaconnect", "youtube:player_client=mediaconnect"),
+                ("android_vr", "youtube:player_client=android_vr"),
+            ]
+        return list(YOUTUBE_CLIENT_STRATEGIES)
+    if platform == "X / Twitter":
         return [
             ("default", None),
-            ("tv_embedded", "youtube:player_client=tv_embedded"),
-            ("mediaconnect", "youtube:player_client=mediaconnect"),
-            ("android_vr", "youtube:player_client=android_vr"),
+            ("syndication", "twitter:api=syndication"),
         ]
-    return list(YOUTUBE_CLIENT_STRATEGIES)
+    return [("default", None)]
 
 
 def _format_error_message(raw_err: str, platform: str) -> str:
     """Map common yt-dlp error messages to clear bilingual Arabic + English messages."""
     low = raw_err.lower()
+    if platform == "X / Twitter" and any(k in low for k in ("bounced", "tweetunavailable", "suspended", "protected", "nsfw")):
+        return (
+            "تعذّر الوصول لهذا المنشور على X (مقيّد أو محذوف أو يتطلب تسجيل دخول عبر "
+            f"{DEFAULT_COOKIES_NAME}). / X restricted or bounced this post."
+        )
     if any(k in low for k in ("login required", "cookies", "rate-limit", "sign in to confirm", "private")):
         return (
             f"هذا الرابط من {platform} يتطلب تسجيل دخول أو كوكيز محلية "
@@ -744,6 +945,20 @@ def _run_download(args: argparse.Namespace, quiet: bool) -> Dict[str, Any]:
 
     ffmpeg_available = has_ffmpeg()
     cookies_path = resolve_cookies_path(args.cookies)
+    download_url = url
+    if platform == "Threads":
+        _log("[Rahabi] Resolving Threads direct video URL...", quiet=quiet)
+        resolved_threads_url, threads_err = _resolve_threads_direct_url(url, cookies_path)
+        if not resolved_threads_url:
+            return {
+                "ok": False,
+                "mode": args.mode,
+                "platform": platform,
+                "error": threads_err or _format_error_message("unsupported url", platform),
+                "version": SCRIPT_VERSION,
+            }
+        download_url = resolved_threads_url
+
     out_template = "%(title).55s_%(id)s.%(ext)s"
     strategies = _get_download_strategies(platform, cookies_path is not None)
 
@@ -756,11 +971,11 @@ def _run_download(args: argparse.Namespace, quiet: bool) -> Dict[str, Any]:
     for idx, (strategy_name, ext_args) in enumerate(strategies):
         yt_args = build_yt_dlp_args(
             mode=args.mode,
-            url=url,
+            url=download_url,
             out_template=out_template,
             ffmpeg_available=ffmpeg_available,
             subtitles=bool(args.subtitles),
-            cookies_path=cookies_path,
+            cookies_path=None if platform == "Threads" else cookies_path,
             extractor_args=ext_args,
             out_dir=out_dir,
         )
@@ -805,6 +1020,37 @@ def _run_download(args: argparse.Namespace, quiet: bool) -> Dict[str, Any]:
                 f"[Rahabi] Strategy '{strategy_name}' failed: {_extract_error_tail(last_err)}",
                 quiet=quiet,
             )
+
+    if (final_file is None or not final_file.is_file()) and platform == "X / Twitter":
+        _log("[Rahabi] Trying X fallback resolver (fxtwitter/vxtwitter)...", quiet=quiet)
+        fb_url = _resolve_twitter_fallback_url(url)
+        if fb_url:
+            yt_args = build_yt_dlp_args(
+                mode=args.mode,
+                url=fb_url,
+                out_template=out_template,
+                ffmpeg_available=ffmpeg_available,
+                subtitles=False,
+                cookies_path=None,
+                extractor_args=None,
+                out_dir=out_dir,
+            )
+            try:
+                res = subprocess.run(
+                    [*yt_cmd, *yt_args],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    timeout=600,
+                    check=False,
+                )
+                if res.returncode == 0:
+                    candidate = _find_downloaded_file(res.stdout or "", out_dir, before_files)
+                    if candidate is not None and candidate.is_file():
+                        final_file = candidate
+                        used_strategy = "fxtwitter"
+            except Exception:
+                pass
 
     if final_file is None or not final_file.is_file():
         raw_tail = _extract_error_tail(last_err)

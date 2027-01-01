@@ -48,9 +48,12 @@ Native Android application built with **Kotlin + Jetpack Compose** and powered l
 
 ## Supported Platforms
 
-YouTube · Facebook · Instagram (Reels, Videos, Photos & Carousels) · TikTok · X (Twitter) · Dailymotion · Reddit · Vimeo · SoundCloud (and 1,000+ extractors supported by the download engine).
+YouTube · Facebook · Instagram (Reels, Videos, Photos & Carousels) · TikTok · X (Twitter) · Threads · Dailymotion · Reddit · Vimeo · SoundCloud (and 1,000+ extractors supported by the download engine).
 
-## Key Features (`v1.9.0`)
+## Key Features (`v1.9.1`)
+
+- **Threads & Resilient X / Twitter Support:** Built-in pure-Kotlin Threads extractor (`/share/` redirects, videos, carousels, photos & optional local Threads login in Settings) plus X / Twitter `syndication` + `FxTwitter` / `VxTwitter` fallback, `ct0` + `auth_token` cookie validation, and clear Arabic/English errors.
+- **Resilient Thumbnails & In-App Queue Playback:** Instant YouTube thumbnails and background `oEmbed` / extractor metadata backfill for Quick Share & batch tasks, automatic local video frame & embedded audio cover art fallback, Chrome mobile `User-Agent` caching, and direct in-app video/audio playback by tapping any completed Queue card or its Play button.
 
 - **Quick Share Popup & Quick Settings Tile:** Sharing any link opens a sleek translucent overlay (`QuickShareActivity`) to pick `1080p` / `720p` / `4K` / `Audio`, subtitles, chapters, or `.srt` only — plus a **Quick Download** Quick Settings tile that reads your clipboard directly.
 - **Built-in In-App Video & Mini Audio Players:** Play downloaded videos directly inside the app with `-10s` / `+10s`, Next/Previous playlist navigation, seek bar, mute toggle, and external-app fallback; play Library audio tracks in the docked Mini Audio Player with artwork, track counter, auto-advance, and Previous/Next controls.

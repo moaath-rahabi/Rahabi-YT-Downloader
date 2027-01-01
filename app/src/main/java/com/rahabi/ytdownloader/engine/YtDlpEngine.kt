@@ -57,6 +57,10 @@ object YtDlpEngine {
     private val engineUpdateMutex = Mutex()
     private val initialized = AtomicBoolean(false)
     private val urlRegex = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
+    private val youtubeVideoIdRegex = Regex(
+        """(?:youtube\.com/(?:watch\?(?:[^#]*&)?v=|shorts/|embed/|live/)|youtu\.be/)([A-Za-z0-9_-]{11})""",
+        RegexOption.IGNORE_CASE
+    )
     private val sizeRegex = Regex("""of\s+([~0-9.]+\s*[KMG]i?B)""", RegexOption.IGNORE_CASE)
     private val speedRegex = Regex("""at\s+([0-9.]+\s*[KMG]i?B/s)""", RegexOption.IGNORE_CASE)
     private val playlistItemRegex = Regex("""Downloading item (\d+) of (\d+)""", RegexOption.IGNORE_CASE)
@@ -124,7 +128,13 @@ object YtDlpEngine {
             host == "tiktok.com" || host.endsWith(".tiktok.com") -> MediaPlatform.TIKTOK
             host == "x.com" || host.endsWith(".x.com") ||
                 host == "twitter.com" || host.endsWith(".twitter.com") ||
+                host == "fxtwitter.com" || host.endsWith(".fxtwitter.com") ||
+                host == "vxtwitter.com" || host.endsWith(".vxtwitter.com") ||
+                host == "fixupx.com" || host.endsWith(".fixupx.com") ||
+                host == "fixvx.com" || host.endsWith(".fixvx.com") ||
                 host == "t.co" -> MediaPlatform.TWITTER_X
+            host == "threads.com" || host.endsWith(".threads.com") ||
+                host == "threads.net" || host.endsWith(".threads.net") -> MediaPlatform.THREADS
             host == "reddit.com" || host.endsWith(".reddit.com") ||
                 host == "redd.it" || host == "v.redd.it" -> MediaPlatform.REDDIT
             host == "vimeo.com" || host.endsWith(".vimeo.com") -> MediaPlatform.VIMEO
@@ -183,6 +193,23 @@ object YtDlpEngine {
             .filter { it.isNotBlank() }
             .distinct()
             .toList()
+
+    fun extractYouTubeVideoId(rawUrl: String): String? =
+        youtubeVideoIdRegex.find(rawUrl.trim())?.groupValues?.getOrNull(1)?.takeIf { it.length == 11 }
+
+    fun quickThumbnailUrlFor(rawUrl: String): String? =
+        extractYouTubeVideoId(rawUrl)?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+
+    fun isRawUrlPlaceholderTitle(title: String, url: String): Boolean {
+        val trimmedTitle = title.trim()
+        val trimmedUrl = url.trim()
+        if (trimmedTitle.isEmpty()) return true
+        if (trimmedTitle.equals(trimmedUrl, ignoreCase = true)) return true
+        val stripped = trimmedUrl.substringAfter("://").take(64)
+        if (stripped.isNotEmpty() && trimmedTitle.equals(stripped, ignoreCase = true)) return true
+        return trimmedTitle.startsWith("http://", ignoreCase = true) ||
+            trimmedTitle.startsWith("https://", ignoreCase = true)
+    }
 
     fun parseTimecodeToSeconds(raw: String?): Long? {
         val clean = raw?.trim().orEmpty()
@@ -615,7 +642,67 @@ object YtDlpEngine {
             msg.contains("requested content is not available") ||
             msg.contains("expecting value in '<!doctype") ||
             msg.contains("http error 401") ||
-            msg.contains("http error 403")
+            msg.contains("http error 403") ||
+            msg.contains("bounced") ||
+            msg.contains("tweetunavailable") ||
+            msg.contains("nsfw") ||
+            msg.contains("age-restricted") ||
+            msg.contains("protected") ||
+            msg.contains("could not authenticate") ||
+            msg.contains("threads login required") ||
+            msg.contains("isn't available to everyone") ||
+            msg.contains("restricted to certain audiences")
+    }
+
+    fun formatFriendlyError(rawMessage: String?, platform: MediaPlatform, isArabic: Boolean): String {
+        val raw = rawMessage?.trim().orEmpty()
+        val low = raw.lowercase(Locale.US)
+
+        if (platform == MediaPlatform.TWITTER_X &&
+            (low.contains("bounced") || low.contains("tweetunavailable") ||
+                low.contains("suspended") || low.contains("protected") ||
+                low.contains("nsfw") || low.contains("could not authenticate"))
+        ) {
+            return if (isArabic) {
+                "تعذّر الوصول لهذا المنشور على X (تم تقييده أو حذفه أو يتطلب تسجيل دخول). اربط حساب X من الإعدادات إذا كان يتطلب حساباً. (X Bounced / login required)"
+            } else {
+                "X restricted, removed, or bounced this post for anonymous access. Try connecting your X account in Settings if it requires login. (Bounced / login required)"
+            }
+        }
+
+        if (platform == MediaPlatform.THREADS &&
+            (low.contains("threads login required") ||
+                low.contains("isn't available to everyone") ||
+                low.contains("restricted to certain audiences"))
+        ) {
+            return if (isArabic) {
+                "هذا المنشور على Threads مقيّد لفئة معينة من الجمهور ويتطلب تسجيل الدخول. اربط حساب Threads من الإعدادات ثم أعد المحاولة. (Threads login required)"
+            } else {
+                "Threads login required — this post is restricted to certain audiences. Connect your Threads account in Settings and try again."
+            }
+        }
+
+        if (platform == MediaPlatform.THREADS &&
+            (low.contains("unsupported url") || low.contains("falling back on generic"))
+        ) {
+            return if (isArabic) {
+                "تعذّر استخراج الوسائط من رابط Threads هذا (تأكد أنه منشور عام أو اربط حساب Threads من الإعدادات)."
+            } else {
+                "Could not extract media from this Threads link (ensure it is public or connect Threads in Settings)."
+            }
+        }
+
+        if (low.contains("warning: [generic] falling back")) {
+            val cleaned = raw.lineSequence()
+                .map { it.trim() }
+                .firstOrNull { it.startsWith("ERROR:", ignoreCase = true) }
+                ?: raw
+            return cleaned
+        }
+
+        return raw.ifBlank {
+            if (isArabic) "فشل التحميل" else "Download failed"
+        }
     }
 
     fun isEngineUpdateRecommendedError(errorMessage: String?): Boolean {
@@ -769,8 +856,17 @@ object YtDlpEngine {
 
     suspend fun fetchVideoMetadata(context: Context, rawUrl: String): VideoPreview = withContext(Dispatchers.IO) {
         getCachedPreview(rawUrl)?.let { return@withContext it }
-        ensureInitialized(context)
         val platform = detectPlatform(rawUrl)
+
+        // Short-circuit Threads directly to our pure-Kotlin extractor (yt-dlp has no built-in Threads extractor).
+        if (platform == MediaPlatform.THREADS) {
+            val threadsPost = ThreadsExtractor.fetchThreadsPost(context, rawUrl)
+            val preview = ThreadsExtractor.toVideoPreview(threadsPost)
+            cachePreview(rawUrl, preview)
+            return@withContext preview
+        }
+
+        ensureInitialized(context)
         val cookiesPath = CookieStore.getActiveCookiesFilePath(context, platform)
         val userAgent = CookieStore.getActiveUserAgent(context, platform)
         val result = try {
@@ -818,6 +914,21 @@ object YtDlpEngine {
                 if (igPost != null) {
                     recovered = InstagramPhotoExtractor.toVideoPreview(igPost)
                 }
+            }
+
+            // For X / Twitter: try syndication API first, then FxTwitter / VxTwitter fallback.
+            if (recovered == null && platform == MediaPlatform.TWITTER_X) {
+                recovered = runCatching {
+                    executeMetadataRequest(
+                        rawUrl = rawUrl,
+                        isYouTube = false,
+                        cookiesFilePath = cookiesPath,
+                        extractorArgs = "twitter:api=syndication",
+                        userAgent = userAgent
+                    )
+                }.getOrNull() ?: runCatching {
+                    TwitterFallbackExtractor.fetchTweet(rawUrl)?.let { TwitterFallbackExtractor.toVideoPreview(it) }
+                }.getOrNull()
             }
 
             recovered ?: throw finalErr
@@ -1153,18 +1264,26 @@ object YtDlpEngine {
         val savedList = mutableListOf<SavedMediaResult>()
         val userAgent = CookieStore.getActiveUserAgent(context, task.platform)
             ?: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-        val cookieHeader = if (task.platform == MediaPlatform.INSTAGRAM) {
-            CookieStore.readSavedCookiesMap(context, SocialAccountPlatform.INSTAGRAM)
+        val cookieHeader = when (task.platform) {
+            MediaPlatform.INSTAGRAM -> CookieStore.readSavedCookiesMap(context, SocialAccountPlatform.INSTAGRAM)
                 .entries.joinToString("; ") { "${it.key}=${it.value}" }
-        } else ""
+            MediaPlatform.THREADS -> CookieStore.readSavedCookiesMap(context, SocialAccountPlatform.THREADS)
+                .entries.joinToString("; ") { "${it.key}=${it.value}" }
+            else -> ""
+        }
 
+        val defaultFallbackName = when (task.platform) {
+            MediaPlatform.THREADS -> "Threads_Media"
+            MediaPlatform.TWITTER_X -> "X_Media"
+            else -> "Instagram_Media"
+        }
         val rawBase = sanitizeCustomFileName(task.customFileName) ?: task.title
         val safeBase = rawBase
             .replace(Regex("""[^\p{L}\p{N}_\- ]"""), "")
             .trim()
             .replace(Regex("""\s+"""), "_")
             .take(45)
-            .ifBlank { "Instagram_Media" }
+            .ifBlank { defaultFallbackName }
         val stamp = System.currentTimeMillis() % 100000L
 
         urls.forEachIndexed { idx, mediaUrl ->
@@ -1182,8 +1301,11 @@ object YtDlpEngine {
                 requestMethod = "GET"
                 setRequestProperty("User-Agent", userAgent)
                 if (cookieHeader.isNotBlank()) setRequestProperty("Cookie", cookieHeader)
-                if (task.platform == MediaPlatform.INSTAGRAM) {
-                    setRequestProperty("Referer", "https://www.instagram.com/")
+                when (task.platform) {
+                    MediaPlatform.INSTAGRAM -> setRequestProperty("Referer", "https://www.instagram.com/")
+                    MediaPlatform.THREADS -> setRequestProperty("Referer", "https://www.threads.com/")
+                    MediaPlatform.TWITTER_X -> setRequestProperty("Referer", "https://x.com/")
+                    else -> {}
                 }
             }
             try {
@@ -1235,12 +1357,114 @@ object YtDlpEngine {
         context: Context,
         task: DownloadTask,
         onFileSaved: ((SavedMediaResult) -> Unit)? = null,
+        onMetadataResolved: ((title: String?, thumbnailUrl: String?) -> Unit)? = null,
         onProgress: (progress: Float, etaSeconds: Long, line: String) -> Unit
     ): List<SavedMediaResult> = withContext(Dispatchers.IO) {
         val stagingDir = taskStagingDir(context, task.id).apply { mkdirs() }
 
         if (task.directMediaUrls.isNotEmpty()) {
+            val needsFfmpegTransform = (task.mode == DownloadMode.AUDIO_MP3 ||
+                task.clipStartSeconds != null ||
+                task.clipEndSeconds != null) &&
+                task.directMediaUrls.size == 1 &&
+                task.directMediaUrls.first().contains(".mp4", ignoreCase = true)
+            if (needsFfmpegTransform) {
+                ensureInitialized(context)
+                val cleanName = sanitizeCustomFileName(task.customFileName)
+                val templatePattern = SettingsRepository(context).loadFilenameTemplate().ytDlpTemplate
+                val outputTemplate = if (cleanName != null) {
+                    "${stagingDir.absolutePath}/$cleanName.%(ext)s"
+                } else {
+                    "${stagingDir.absolutePath}/$templatePattern.%(ext)s"
+                }
+                val publishedNames = HashSet<String>()
+                val savedList = mutableListOf<SavedMediaResult>()
+                executeDownloadAttempt(
+                    context = context,
+                    task = task.copy(url = task.directMediaUrls.first(), customFormatSelector = null),
+                    stagingDir = stagingDir,
+                    outputTemplate = outputTemplate,
+                    archivePath = null,
+                    cookiesFilePath = null,
+                    extractorArgs = null,
+                    userAgent = null,
+                    publishedNames = publishedNames,
+                    savedList = savedList,
+                    onFileSaved = onFileSaved,
+                    onProgress = onProgress
+                )
+                if (savedList.isNotEmpty()) {
+                    stagingDir.deleteRecursively()
+                }
+                return@withContext savedList.toList()
+            }
+
             val saved = downloadDirectMediaTask(context, task, stagingDir, onFileSaved, onProgress)
+            if (saved.isNotEmpty()) {
+                stagingDir.deleteRecursively()
+            }
+            return@withContext saved
+        }
+
+        val platform = detectPlatform(task.url)
+
+        // Direct Threads resolution (covers Quick Share, batch & unpreviewed queue tasks)
+        if (platform == MediaPlatform.THREADS) {
+            val threadsPost = ThreadsExtractor.fetchThreadsPost(context, task.url)
+            val resolvedTitle = sanitizeCustomFileName(task.customFileName) ?: threadsPost.title
+            onMetadataResolved?.invoke(resolvedTitle, threadsPost.thumbnailUrl)
+            val singleVideoUrl = threadsPost.videoVariants.firstOrNull()?.url
+            val directUrls = when {
+                threadsPost.carouselMediaUrls.size > 1 -> threadsPost.carouselMediaUrls
+                singleVideoUrl != null -> listOf(singleVideoUrl)
+                threadsPost.carouselMediaUrls.isNotEmpty() -> threadsPost.carouselMediaUrls
+                else -> threadsPost.photoUrls
+            }
+            if (directUrls.isEmpty()) {
+                throw IllegalStateException("No downloadable video or photo found in this Threads post.")
+            }
+            val needsFfmpegTransform = (task.mode == DownloadMode.AUDIO_MP3 ||
+                task.clipStartSeconds != null ||
+                task.clipEndSeconds != null) &&
+                directUrls.size == 1 &&
+                directUrls.first().contains(".mp4", ignoreCase = true)
+            if (needsFfmpegTransform) {
+                ensureInitialized(context)
+                val cleanName = sanitizeCustomFileName(task.customFileName)
+                val templatePattern = SettingsRepository(context).loadFilenameTemplate().ytDlpTemplate
+                val outputTemplate = if (cleanName != null) {
+                    "${stagingDir.absolutePath}/$cleanName.%(ext)s"
+                } else {
+                    "${stagingDir.absolutePath}/$templatePattern.%(ext)s"
+                }
+                val publishedNames = HashSet<String>()
+                val savedList = mutableListOf<SavedMediaResult>()
+                executeDownloadAttempt(
+                    context = context,
+                    task = task.copy(url = directUrls.first(), title = resolvedTitle, customFormatSelector = null),
+                    stagingDir = stagingDir,
+                    outputTemplate = outputTemplate,
+                    archivePath = null,
+                    cookiesFilePath = null,
+                    extractorArgs = null,
+                    userAgent = null,
+                    publishedNames = publishedNames,
+                    savedList = savedList,
+                    onFileSaved = onFileSaved,
+                    onProgress = onProgress
+                )
+                if (savedList.isNotEmpty()) {
+                    stagingDir.deleteRecursively()
+                }
+                return@withContext savedList.toList()
+            }
+            val saved = downloadDirectMediaTask(
+                context = context,
+                task = task.copy(title = resolvedTitle, platform = MediaPlatform.THREADS, directMediaUrls = directUrls),
+                stagingDir = stagingDir,
+                onFileSaved = onFileSaved,
+                onProgress = onProgress
+            )
             if (saved.isNotEmpty()) {
                 stagingDir.deleteRecursively()
             }
@@ -1262,7 +1486,6 @@ object YtDlpEngine {
             null
         }
 
-        val platform = detectPlatform(task.url)
         val cookiesPath = CookieStore.getActiveCookiesFilePath(context, platform)
         val userAgent = CookieStore.getActiveUserAgent(context, platform)
         val publishedNames = HashSet<String>()
@@ -1284,6 +1507,16 @@ object YtDlpEngine {
                 add(Triple(cookiesPath, "youtube:player_client=android_vr", userAgent))
                 if (cookiesPath != null) {
                     add(Triple(null, "youtube:player_client=tv_embedded", null))
+                }
+            }
+            MediaPlatform.TWITTER_X -> buildList {
+                add(Triple(cookiesPath, null, userAgent))
+                if (cookiesPath != null) {
+                    add(Triple(null, null, null))
+                }
+                add(Triple(cookiesPath, "twitter:api=syndication", userAgent))
+                if (cookiesPath != null) {
+                    add(Triple(null, "twitter:api=syndication", null))
                 }
             }
             else -> buildList {
@@ -1342,6 +1575,10 @@ object YtDlpEngine {
                 }
                 if (fallbackUrls.isNotEmpty()) {
                     val resolvedTitle = metaPreview?.title?.takeIf { it.isNotBlank() } ?: task.title
+                    onMetadataResolved?.invoke(
+                        resolvedTitle,
+                        metaPreview?.thumbnailUrl ?: fallbackUrls.firstOrNull()
+                    )
                     val saved = downloadDirectMediaTask(
                         context = context,
                         task = task.copy(title = resolvedTitle, directMediaUrls = fallbackUrls),
@@ -1352,6 +1589,59 @@ object YtDlpEngine {
                     if (saved.isNotEmpty()) {
                         stagingDir.deleteRecursively()
                         return@withContext saved
+                    }
+                }
+            }
+
+            // X / Twitter fallback via FxTwitter / VxTwitter APIs
+            if (platform == MediaPlatform.TWITTER_X && savedList.isEmpty()) {
+                val xPost = runCatching { TwitterFallbackExtractor.fetchTweet(task.url) }.getOrNull()
+                if (xPost != null) {
+                    val resolvedTitle = sanitizeCustomFileName(task.customFileName) ?: xPost.title
+                    val directUrls = when {
+                        xPost.multiVideoUrls.isNotEmpty() -> xPost.multiVideoUrls
+                        xPost.videoVariants.isNotEmpty() -> listOf(xPost.videoVariants.first().url)
+                        else -> xPost.photoUrls
+                    }
+                    if (directUrls.isNotEmpty()) {
+                        onMetadataResolved?.invoke(resolvedTitle, xPost.thumbnailUrl)
+                        val needsFfmpegTransform = (task.mode == DownloadMode.AUDIO_MP3 ||
+                            task.clipStartSeconds != null ||
+                            task.clipEndSeconds != null) &&
+                            directUrls.size == 1 &&
+                            directUrls.first().contains(".mp4", ignoreCase = true)
+                        if (needsFfmpegTransform) {
+                            executeDownloadAttempt(
+                                context = context,
+                                task = task.copy(url = directUrls.first(), title = resolvedTitle, customFormatSelector = null),
+                                stagingDir = stagingDir,
+                                outputTemplate = outputTemplate,
+                                archivePath = null,
+                                cookiesFilePath = null,
+                                extractorArgs = null,
+                                userAgent = null,
+                                publishedNames = publishedNames,
+                                savedList = savedList,
+                                onFileSaved = onFileSaved,
+                                onProgress = onProgress
+                            )
+                            if (savedList.isNotEmpty()) {
+                                stagingDir.deleteRecursively()
+                                return@withContext savedList.toList()
+                            }
+                        } else {
+                            val saved = downloadDirectMediaTask(
+                                context = context,
+                                task = task.copy(title = resolvedTitle, platform = MediaPlatform.TWITTER_X, directMediaUrls = directUrls),
+                                stagingDir = stagingDir,
+                                onFileSaved = onFileSaved,
+                                onProgress = onProgress
+                            )
+                            if (saved.isNotEmpty()) {
+                                stagingDir.deleteRecursively()
+                                return@withContext saved
+                            }
+                        }
                     }
                 }
             }

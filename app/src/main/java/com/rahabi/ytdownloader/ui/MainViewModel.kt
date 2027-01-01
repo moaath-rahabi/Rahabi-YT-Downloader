@@ -399,10 +399,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }.onFailure { err ->
                 if (err is CancellationException) throw err
                 val rawErr = err.localizedMessage ?: err.message ?: "Failed to fetch info"
+                val platform = YtDlpEngine.detectPlatform(extracted)
+                val isArabic = _settings.value.language == AppLanguage.AR
                 _previewError.value = if (YtDlpEngine.isNoVideoPostError(rawErr)) {
                     strings.noVideoPhotoPostHint
                 } else {
-                    rawErr
+                    YtDlpEngine.formatFriendlyError(rawErr, platform, isArabic)
                 }
             }
             _isLoadingPreview.value = false
@@ -794,6 +796,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     id = "task_${UUID.randomUUID()}",
                     url = link,
                     title = link,
+                    thumbnailUrl = YtDlpEngine.quickThumbnailUrlFor(link),
                     mode = currentSettings.defaultMode,
                     quality = currentSettings.defaultQuality,
                     qualityLabel = fallbackLabel,
@@ -920,7 +923,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             id = "task_${UUID.randomUUID()}",
                             url = extracted,
                             title = customName ?: currentPreview?.title ?: extracted,
-                            thumbnailUrl = currentPreview?.thumbnailUrl,
+                            thumbnailUrl = currentPreview?.thumbnailUrl ?: YtDlpEngine.quickThumbnailUrlFor(extracted),
                             mode = DownloadMode.PLAYLIST,
                             quality = currentSettings.defaultQuality,
                             customFormatSelector = chosenOption?.takeUnless { it.isAudioOnly }?.formatSelector,
@@ -947,14 +950,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
+        val directOptionUrl = chosenOption?.formatSelector?.takeIf {
+            it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+        }
         val task = DownloadTask(
             id = "task_${UUID.randomUUID()}",
             url = extracted,
             title = customName ?: currentPreview?.title ?: extracted,
-            thumbnailUrl = currentPreview?.thumbnailUrl,
+            thumbnailUrl = currentPreview?.thumbnailUrl ?: YtDlpEngine.quickThumbnailUrlFor(extracted),
             mode = effectiveMode,
             quality = currentSettings.defaultQuality,
-            customFormatSelector = chosenOption?.takeUnless { it.isAudioOnly }?.formatSelector,
+            customFormatSelector = if (directOptionUrl != null) null else chosenOption?.takeUnless { it.isAudioOnly }?.formatSelector,
             qualityLabel = (if (subsOnlyNow) "SRT" else (chosenOption?.label ?: effectiveFallbackLabel)) + clipBadge,
             audioBitrate = currentSettings.audioBitrate,
             audioFormat = currentSettings.audioFormat,
@@ -965,6 +971,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             subtitleLangMode = currentSettings.subtitleLangMode,
             splitByChapters = splitChaptersNow,
             estimatedBytes = chosenOption?.estimatedBytes,
+            directMediaUrls = if (directOptionUrl != null) listOf(directOptionUrl) else emptyList(),
             customFileName = customName,
             clipStartSeconds = startSec,
             clipEndSeconds = endSec,

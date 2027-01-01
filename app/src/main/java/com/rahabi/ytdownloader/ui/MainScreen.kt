@@ -137,7 +137,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
 import com.rahabi.ytdownloader.engine.CookieStore
 import com.rahabi.ytdownloader.engine.YtDlpEngine
 import com.rahabi.ytdownloader.model.AppLanguage
@@ -531,6 +530,7 @@ fun MainScreen(viewModel: MainViewModel) {
                                 2 -> QueueTabContent(
                                     strings = strings,
                                     tasks = tasks,
+                                    history = history,
                                     horizontalPad = horizontalPad,
                                     bottomContentPadding = bottomContentPadding,
                                     onPause = viewModel::pauseTask,
@@ -540,6 +540,10 @@ fun MainScreen(viewModel: MainViewModel) {
                                     onResumeRemaining = viewModel::resumeRemainingTasks,
                                     onClearCompleted = viewModel::clearCompletedTasks,
                                     onClearAll = viewModel::clearAllQueueTasks,
+                                    onOpenVideoPlayer = { list, idx ->
+                                        activeVideoList = list
+                                        activeVideoIndex = idx
+                                    },
                                     onShowToast = viewModel::showBannerMessage,
                                     onGoToDownload = { selectedTab = 0 }
                                 )
@@ -1161,27 +1165,18 @@ private fun DownloadTabContent(
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(colors.elevatedSurface)
                         ) {
-                            if (!info.thumbnailUrl.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = info.thumbnailUrl,
-                                    contentDescription = info.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = when {
-                                        info.playlistItemCount > 0 -> Icons.AutoMirrored.Filled.PlaylistPlay
-                                        info.isPhotoPost -> Icons.Default.Image
-                                        else -> Icons.Default.PlayArrow
-                                    },
-                                    contentDescription = null,
-                                    tint = colors.emerald,
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .align(Alignment.Center)
-                                )
-                            }
+                            MediaThumbnail(
+                                remoteUrl = info.thumbnailUrl,
+                                contentDescription = info.title,
+                                fallbackIcon = when {
+                                    info.playlistItemCount > 0 -> Icons.AutoMirrored.Filled.PlaylistPlay
+                                    info.isPhotoPost -> Icons.Default.Image
+                                    else -> Icons.Default.PlayArrow
+                                },
+                                fallbackTint = colors.emerald,
+                                fallbackIconSize = 28.dp,
+                                modifier = Modifier.fillMaxSize()
+                            )
 
                             val badgeText = when {
                                 info.playlistItemCount > 0 -> "${info.playlistItemCount}"
@@ -1890,18 +1885,18 @@ private fun PlaylistPickerSheet(
                                 uncheckedColor = colors.textMuted
                             )
                         )
-                        if (!entry.thumbnailUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = entry.thumbnailUrl,
-                                contentDescription = entry.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .width(64.dp)
-                                    .height(42.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(colors.background)
-                            )
-                        }
+                        MediaThumbnail(
+                            remoteUrl = entry.thumbnailUrl,
+                            contentDescription = entry.title,
+                            fallbackIcon = Icons.Default.PlayArrow,
+                            fallbackTint = colors.emerald,
+                            fallbackIconSize = 20.dp,
+                            modifier = Modifier
+                                .width(64.dp)
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(colors.background)
+                        )
                         Text(
                             text = entry.title,
                             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
@@ -1924,11 +1919,33 @@ private fun PlaylistPickerSheet(
     }
 }
 
+private fun taskToHistoryEntry(task: DownloadTask, history: List<HistoryEntry>): HistoryEntry? {
+    val uriStr = task.savedUriString?.takeIf { it.isNotBlank() } ?: return null
+    history.firstOrNull { it.uriString == uriStr }?.let { return it }
+    val mime = task.savedMimeType?.takeIf { it.isNotBlank() }
+        ?: if (task.mode == DownloadMode.AUDIO_MP3) "audio/mpeg" else "video/mp4"
+    return HistoryEntry(
+        id = "queue_${task.id}",
+        title = task.savedFileName?.substringBeforeLast('.')?.takeIf { it.isNotBlank() } ?: task.title,
+        fileName = task.savedFileName ?: task.title,
+        uriString = uriStr,
+        mimeType = mime,
+        mode = task.mode,
+        timestampMillis = task.createdAt,
+        thumbnailUrl = task.thumbnailUrl,
+        qualityLabel = task.qualityLabel,
+        fileSizeBytes = task.estimatedBytes ?: 0L,
+        durationSeconds = task.durationSeconds,
+        sourceUrl = task.url
+    )
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun QueueTabContent(
     strings: AppStrings,
     tasks: List<DownloadTask>,
+    history: List<HistoryEntry>,
     horizontalPad: Dp,
     bottomContentPadding: Dp,
     onPause: (String) -> Unit,
@@ -1938,6 +1955,7 @@ private fun QueueTabContent(
     onResumeRemaining: () -> Unit,
     onClearCompleted: () -> Unit,
     onClearAll: () -> Unit,
+    onOpenVideoPlayer: (List<HistoryEntry>, Int) -> Unit,
     onShowToast: (String) -> Unit,
     onGoToDownload: () -> Unit
 ) {
@@ -1965,6 +1983,44 @@ private fun QueueTabContent(
         val pausedOrFailed = base.filter { it.status == TaskStatus.PAUSED || it.status == TaskStatus.FAILED }
         val done = base.filter { it.status == TaskStatus.COMPLETED || it.status == TaskStatus.CANCELLED }.reversed()
         active + queued + pausedOrFailed + done
+    }
+
+    val openCompletedTask: (DownloadTask) -> Unit = { clickedTask ->
+        val entry = taskToHistoryEntry(clickedTask, history)
+        if (entry != null) {
+            val isAudio = entry.mimeType.startsWith("audio/") || entry.mode == DownloadMode.AUDIO_MP3
+            val isVideo = !isAudio && entry.mimeType.startsWith("video/")
+            when {
+                isAudio -> {
+                    val audioQueue = orderedTasks
+                        .filter { it.status == TaskStatus.COMPLETED && !it.savedUriString.isNullOrBlank() }
+                        .mapNotNull { taskToHistoryEntry(it, history) }
+                        .filter { it.mimeType.startsWith("audio/") || it.mode == DownloadMode.AUDIO_MP3 }
+                        .distinctBy { it.uriString }
+                    MiniAudioPlayer.play(context, entry, audioQueue.ifEmpty { listOf(entry) })
+                }
+                isVideo -> {
+                    val videoQueue = orderedTasks
+                        .filter { it.status == TaskStatus.COMPLETED && !it.savedUriString.isNullOrBlank() }
+                        .mapNotNull { taskToHistoryEntry(it, history) }
+                        .filter {
+                            !(it.mimeType.startsWith("audio/") || it.mode == DownloadMode.AUDIO_MP3) &&
+                                it.mimeType.startsWith("video/")
+                        }
+                        .distinctBy { it.uriString }
+                    val list = videoQueue.ifEmpty { listOf(entry) }
+                    val idx = list.indexOfFirst { it.uriString == entry.uriString }.coerceAtLeast(0)
+                    onOpenVideoPlayer(list, idx)
+                }
+                else -> {
+                    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(Uri.parse(entry.uriString), entry.mimeType)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runCatching { context.startActivity(viewIntent) }
+                }
+            }
+        }
     }
 
     LazyColumn(
@@ -2111,6 +2167,7 @@ private fun QueueTabContent(
                     onPause = { onPause(task.id) },
                     onResume = { onResume(task.id) },
                     onRemove = { onRemove(task.id) },
+                    onPlayCompleted = { openCompletedTask(task) },
                     onCopyUrl = {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                         cm?.setPrimaryClip(ClipData.newPlainText("url", task.url))
@@ -2156,6 +2213,7 @@ private fun QueueTaskCard(
     onPause: () -> Unit,
     onResume: () -> Unit,
     onRemove: () -> Unit,
+    onPlayCompleted: () -> Unit,
     onCopyUrl: () -> Unit
 ) {
     val context = LocalContext.current
@@ -2183,38 +2241,40 @@ private fun QueueTaskCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .combinedClickable(
-                    onClick = {},
+                    onClick = {
+                        if (task.status == TaskStatus.COMPLETED && !task.savedUriString.isNullOrBlank()) {
+                            onPlayCompleted()
+                        }
+                    },
                     onLongClick = onCopyUrl
                 ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Compact 68x50 Thumbnail
-            Box(
+            val isTaskAudio = task.mode == DownloadMode.AUDIO_MP3 ||
+                task.savedMimeType?.startsWith("audio/") == true
+            val isTaskImage = task.savedMimeType?.startsWith("image/") == true
+            MediaThumbnail(
+                remoteUrl = task.thumbnailUrl,
+                localUriString = task.savedUriString,
+                mimeType = task.savedMimeType.orEmpty().ifBlank { if (isTaskAudio) "audio/mpeg" else "video/mp4" },
+                isAudio = isTaskAudio,
+                contentDescription = task.title,
+                fallbackIcon = when {
+                    isTaskAudio -> Icons.Default.AudioFile
+                    isTaskImage -> Icons.Default.Image
+                    task.status == TaskStatus.COMPLETED -> Icons.Default.PlayArrow
+                    else -> Icons.Default.Download
+                },
+                fallbackTint = colors.emerald,
+                fallbackIconSize = 22.dp,
                 modifier = Modifier
                     .width(68.dp)
                     .height(50.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(colors.elevatedSurface)
-            ) {
-                if (!task.thumbnailUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = task.thumbnailUrl,
-                        contentDescription = task.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.Download,
-                        contentDescription = null,
-                        tint = colors.emerald,
-                        modifier = Modifier
-                            .size(22.dp)
-                            .align(Alignment.Center)
-                    )
-                }
-            }
+            )
 
             // Content Column
             Column(
@@ -2306,13 +2366,7 @@ private fun QueueTaskCard(
                         borderColor = colors.emerald,
                         size = 32.dp,
                         iconSize = 16.dp,
-                        onClick = {
-                            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(Uri.parse(task.savedUriString), mime)
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            runCatching { context.startActivity(viewIntent) }
-                        }
+                        onClick = onPlayCompleted
                     )
                     CircularIconAction(
                         icon = Icons.Default.Share,
@@ -2722,32 +2776,22 @@ private fun LibraryMediaCard(
                     .background(colors.elevatedSurface)
             ) {
                 val isImageItem = item.mimeType.startsWith("image/")
-                val thumbModel: Any? = when {
-                    !item.thumbnailUrl.isNullOrBlank() -> item.thumbnailUrl
-                    isImageItem && item.uriString.isNotBlank() -> Uri.parse(item.uriString)
-                    else -> null
-                }
-                if (thumbModel != null) {
-                    AsyncImage(
-                        model = thumbModel,
-                        contentDescription = item.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Icon(
-                        imageVector = when {
-                            item.mode == DownloadMode.AUDIO_MP3 -> Icons.Default.AudioFile
-                            isImageItem -> Icons.Default.Image
-                            else -> Icons.Default.PlayArrow
-                        },
-                        contentDescription = null,
-                        tint = colors.emerald,
-                        modifier = Modifier
-                            .size(24.dp)
-                            .align(Alignment.Center)
-                    )
-                }
+                val isAudioItem = item.mode == DownloadMode.AUDIO_MP3 || item.mimeType.startsWith("audio/")
+                MediaThumbnail(
+                    remoteUrl = item.thumbnailUrl,
+                    localUriString = item.uriString,
+                    mimeType = item.mimeType,
+                    isAudio = isAudioItem,
+                    contentDescription = item.title,
+                    fallbackIcon = when {
+                        isAudioItem -> Icons.Default.AudioFile
+                        isImageItem -> Icons.Default.Image
+                        else -> Icons.Default.PlayArrow
+                    },
+                    fallbackTint = colors.emerald,
+                    fallbackIconSize = 24.dp,
+                    modifier = Modifier.fillMaxSize()
+                )
                 val dur = YtDlpEngine.formatDuration(item.durationSeconds)
                 if (dur.isNotEmpty()) {
                     Box(
@@ -2934,21 +2978,17 @@ private fun MiniAudioPlayerBar(
                         .border(1.dp, colors.emeraldBorder, RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (!item.thumbnailUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = item.thumbnailUrl,
-                            contentDescription = item.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.AudioFile,
-                            contentDescription = null,
-                            tint = colors.emerald,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+                    MediaThumbnail(
+                        remoteUrl = item.thumbnailUrl,
+                        localUriString = item.uriString,
+                        mimeType = item.mimeType.ifBlank { "audio/mpeg" },
+                        isAudio = true,
+                        contentDescription = item.title,
+                        fallbackIcon = Icons.Default.AudioFile,
+                        fallbackTint = colors.emerald,
+                        fallbackIconSize = 20.dp,
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
 
                 Column(

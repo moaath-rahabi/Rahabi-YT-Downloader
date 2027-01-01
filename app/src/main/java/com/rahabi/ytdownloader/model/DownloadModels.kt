@@ -75,6 +75,7 @@ enum class MediaPlatform(val displayName: String, val colorHex: Long) {
     VIMEO("Vimeo", 0xFF1AB7EA),
     SOUNDCLOUD("SoundCloud", 0xFFFF5500),
     DAILYMOTION("Dailymotion", 0xFF0066DC),
+    THREADS("Threads", 0xFFE2E8F0),
     OTHER("Web Video", 0xFF00E699)
 }
 
@@ -125,10 +126,26 @@ enum class SocialAccountPlatform(
         cookieQueryUrls = listOf(
             "https://x.com",
             "https://twitter.com",
-            "https://mobile.x.com"
+            "https://mobile.x.com",
+            "https://api.x.com"
         ),
         netscapeDomains = listOf(".x.com", ".twitter.com"),
-        requiredAuthCookies = setOf("auth_token"),
+        requiredAuthCookies = setOf("auth_token", "ct0"),
+        anyAuthCookies = emptySet()
+    ),
+    THREADS(
+        id = "threads",
+        mediaPlatform = MediaPlatform.THREADS,
+        displayName = "Threads",
+        loginUrl = "https://www.threads.com/login",
+        cookieQueryUrls = listOf(
+            "https://www.threads.com",
+            "https://threads.com",
+            "https://www.threads.net",
+            "https://threads.net"
+        ),
+        netscapeDomains = listOf(".threads.com", ".threads.net", "www.threads.com"),
+        requiredAuthCookies = setOf("sessionid"),
         anyAuthCookies = emptySet()
     ),
     TIKTOK(
